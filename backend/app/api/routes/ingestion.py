@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.core.config import get_settings
 from app.schemas.requests import DatasetPrepareRequest, GraphIngestRequest
 from app.services.dataset_service import DatasetService
 from app.services.graph_service import GraphService
@@ -22,7 +21,6 @@ async def datasets_prepare(req: DatasetPrepareRequest) -> dict[str, object]:
 
 @router.post("/graph/ingest")
 async def graph_ingest(req: GraphIngestRequest) -> dict[str, object]:
-    s = get_settings()
     g = GraphService()
     try:
         if not g.repo.verify_connectivity():

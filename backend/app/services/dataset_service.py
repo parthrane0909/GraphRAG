@@ -119,7 +119,7 @@ class DatasetService:
 
         try:
             return load_dataset(dataset, subset, split="train", streaming=True)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise DatasetError(f"Failed to load {dataset}[{subset}]", detail=str(exc)) from exc
 
     def _resolve_scientific(self, dataset: str, subset: str):
@@ -151,7 +151,7 @@ class DatasetService:
         repo = PUBMEDQA_ALIASES.get(dataset, dataset)
         try:
             ds = load_dataset(repo, subset, split="train")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise DatasetError(f"Failed to load {repo}[{subset}]", detail=str(exc)) from exc
         return [dict(r) for r in ds]
 

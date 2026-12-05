@@ -39,7 +39,7 @@ def normalize_entity_name(name: str) -> str:
 
 class EntityExtractionService:
     def __init__(self) -> None:
-        self._nlp = None
+        self._nlp = None  # type: ignore[assignment]
         self._backend = "uninitialized"
 
     def _ensure(self):
@@ -50,14 +50,14 @@ class EntityExtractionService:
         s = get_settings()
         for name in (s.scispacy_ner_model, s.spacy_fallback_model):
             try:
-                self._nlp = spacy.load(name, disable=["tagger", "lemmatizer", "attribute_ruler"])
+                self._nlp = spacy.load(name, disable=["tagger", "lemmatizer", "attribute_ruler"])  # type: ignore[assignment]
                 self._backend = name
                 logger.info("Entity extraction backend: %s", name)
                 return
             except Exception as exc:  # noqa: BLE001
                 logger.warning("NER model %s unavailable (%s); trying next", name, exc)
         self._backend = "none"
-        self._nlp = None
+        self._nlp = None  # type: ignore[assignment]
         logger.error("No scientific NER model available; entity extraction disabled")
 
     @property

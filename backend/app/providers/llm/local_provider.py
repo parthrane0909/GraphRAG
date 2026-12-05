@@ -52,7 +52,7 @@ class LocalProvider(LLMProvider):
                 temperature=s.llm_temperature if temperature is None else temperature,
                 max_tokens=s.llm_max_tokens if max_tokens is None else max_tokens,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise LLMProviderError(
                 f"Local LLM request failed (base_url={s.local_llm_base_url}); is Ollama/TGI running?",
                 detail=str(exc),

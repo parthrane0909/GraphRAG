@@ -8,7 +8,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health, status as status_routes
+from app.api.routes import health
+from app.api.routes import status as status_routes
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
@@ -53,7 +54,14 @@ def create_app() -> FastAPI:
 def _register_feature_routers(app: FastAPI) -> None:
     """Register optional routers if their modules are available (added in later increments)."""
     try:
-        from app.api.routes import chunking, evaluation, generation, graph, ingestion, retrieval
+        from app.api.routes import (
+            chunking,
+            evaluation,
+            generation,
+            graph,
+            ingestion,
+            retrieval,
+        )
 
         app.include_router(ingestion.router, prefix="/api/v1", tags=["ingestion"])
         app.include_router(chunking.router, prefix="/api/v1", tags=["chunking"])

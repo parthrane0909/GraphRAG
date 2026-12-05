@@ -23,7 +23,7 @@ class SentenceSplitter:
     def __init__(self, model_name: str = "en_core_sci_sm", fallback: str = "en_core_web_sm") -> None:
         self.model_name = model_name
         self.fallback = fallback
-        self._nlp = None
+        self._nlp = None  # type: ignore[assignment]
         self._backend = "uninitialized"
 
     def _ensure(self):
@@ -36,7 +36,7 @@ class SentenceSplitter:
                 nlp = spacy.load(name, disable=["ner", "tagger", "lemmatizer", "attribute_ruler"])
                 if not nlp.has_pipe("sentencizer") and not nlp.has_pipe("parser"):
                     nlp.add_pipe("sentencizer")
-                self._nlp = nlp
+                self._nlp = nlp  # type: ignore[assignment]
                 self._backend = name
                 logger.info("Sentence splitter backend: %s", name)
                 return
@@ -48,7 +48,7 @@ class SentenceSplitter:
 
             nlp = _spacy.blank("en")
             nlp.add_pipe("sentencizer")
-            self._nlp = nlp
+            self._nlp = nlp  # type: ignore[assignment]
             self._backend = "sentencizer"
         except Exception:  # noqa: BLE001
             self._nlp = None

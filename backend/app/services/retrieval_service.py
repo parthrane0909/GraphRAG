@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-
 import numpy as np
 
 from app.core.config import get_settings
-from app.core.exceptions import GraphExpansionError
 from app.core.logging import get_logger
-from app.models.retrieval import GraphExpansionStatus, RetrievedChunk, RetrievalResponse
+from app.models.retrieval import GraphExpansionStatus, RetrievalResponse, RetrievedChunk
 from app.repositories.neo4j_repository import Neo4jRepository
 from app.services.embedding_service import embedding_service
-from app.services.reranking_service import fuse_score, fusion_params, graph_relevance, rank
+from app.services.reranking_service import (
+    fuse_score,
+    fusion_params,
+    graph_relevance,
+    rank,
+)
 from app.services.vector_service import VECTOR_SEARCH
 
 logger = get_logger(__name__)

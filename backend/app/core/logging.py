@@ -6,6 +6,7 @@ import logging
 import re
 import sys
 
+
 def _redact_kv(m: re.Match[str]) -> str:
     return f"{m.group(1)}{m.group(2)}***REDACTED***"
 

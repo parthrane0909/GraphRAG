@@ -25,15 +25,15 @@ class Neo4jRepository:
         self._database = s.neo4j_database
         self._max_retry = s.neo4j_max_retry
         self._batch_size = s.neo4j_batch_size
-        self._driver = None
+        self._driver = None  # type: ignore[assignment]
 
     def _connect(self):
         if self._driver is None:
             try:
                 from neo4j import GraphDatabase
 
-                self._driver = GraphDatabase.driver(self._uri, auth=(self._user, self._password))
-            except Exception as exc:  # noqa: BLE001
+                self._driver = GraphDatabase.driver(self._uri, auth=(self._user, self._password))  # type: ignore[assignment]
+            except Exception as exc:
                 raise Neo4jUnavailableError("Failed to create Neo4j driver", detail=str(exc)) from exc
         return self._driver
 
@@ -47,10 +47,10 @@ class Neo4jRepository:
 
     def close(self) -> None:
         if self._driver is not None:
-            self._driver.close()
-            self._driver = None
+            self._driver.close()  # type: ignore[union-attr]
+            self._driver = None  # type: ignore[assignment]
 
-    def __enter__(self) -> "Neo4jRepository":
+    def __enter__(self) -> Neo4jRepository:
         self._connect()
         return self
 
@@ -59,7 +59,12 @@ class Neo4jRepository:
 
     def run(self, query: str, parameters: dict | None = None, *, database: str | None = None) -> list[dict]:
         """Run a read/write query with retry on transient failures. Returns list of records."""
-        from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired, TransientError
+        from neo4j.exceptions import (
+            Neo4jError,
+            ServiceUnavailable,
+            SessionExpired,
+            TransientError,
+        )
 
         driver = self._connect()
         last_exc: Exception | None = None
@@ -79,7 +84,12 @@ class Neo4jRepository:
 
     def run_write(self, query: str, parameters: dict | None = None) -> None:
         """Execute a write inside a transaction with retry."""
-        from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired, TransientError
+        from neo4j.exceptions import (
+            Neo4jError,
+            ServiceUnavailable,
+            SessionExpired,
+            TransientError,
+        )
 
         driver = self._connect()
         last_exc: Exception | None = None

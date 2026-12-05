@@ -34,7 +34,7 @@ class GraphRerankingService:
         """
         try:
             self.repo.run(query, {"name": name, "chunkIds": chunk_ids})
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("GDS projection failed: %s", exc)
             raise
         return name

@@ -15,19 +15,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
-from app.repositories.neo4j_repository import Neo4jRepository  # noqa: E402
-from app.services.evaluation_service import (  # noqa: E402
+from app.core.config import get_settings
+from app.repositories.neo4j_repository import Neo4jRepository
+from app.services.evaluation_service import (
     QuestionScore,
     aggregate,
     bert_score_batch,
-    recall_at_10,
     recall_at_5,
+    recall_at_10,
     reciprocal_rank,
     rouge_l,
 )
-from app.services.llm_service import get_llm_provider  # noqa: E402
-from rag_pipeline import GraphRAGPipeline  # noqa: E402
+from app.services.llm_service import get_llm_provider
+from rag_pipeline import GraphRAGPipeline
 
 
 def read_jsonl(path: Path) -> list[dict]:

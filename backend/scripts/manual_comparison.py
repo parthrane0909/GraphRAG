@@ -13,9 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
-from app.services.dataset_service import PUBMEDQA_ALIASES, _parse_pubmedqa_context  # noqa: E402
-from rag_pipeline import GraphRAGPipeline  # noqa: E402
+from app.core.config import get_settings
+from app.services.dataset_service import PUBMEDQA_ALIASES, _parse_pubmedqa_context
+from rag_pipeline import GraphRAGPipeline
 
 
 def load_ten_questions(n: int = 10) -> list[dict]:

@@ -212,4 +212,36 @@ ops; **no** secrets; honest uncommitted reporting.
 
 - **Inc 0** ✔ inspection + REQUIREMENTS.md + PLAN.md + docs/DIRECTORY_INSPECTION.md.
 - Env verified: Neo4j 5.26+APOC+GDS up; Ollama `qwen2.5:0.5b`; scispacy; venv.
-_(subsequent increments appended below as completed)_
+- **Inc 1** ✔ backend foundation: FastAPI, pydantic-settings, sanitized logging, exceptions,
+  /health + /status, pinned requirements, **4 tests**.
+- **Inc 2** ✔ dataset: scientific_papers[pubmed] + PubMedQA[pqa_labeled], reproducible 5000 seed=42,
+  matching filter, audit, **real run: 5000 / total 119924 / mirror armanc / matching 0 honest**, tests.
+  *Finding:* `alexaapo/scientific_papers` not on Hub → `armanc` mirror; no PMID/title/date; PMID recovery.
+- **Inc 3** ✔ chunking: fixed 100/0 + sentence(256) + semantic(HDBSCAN+agglomerative, noise kept,
+  order), JSONL, **real 15466/7687/10635**, UMAP plots, `chunker.py`, tests.
+- **Inc 4** ✔ embeddings (MiniLM-L6-v2,384,batch,cache,validate) + scispacy typed NER + conservative
+  norm + fallback, tests. **Inc 5** ✔ Neo4j 5.26+APOC+GDS, schema+constraints, UNWIND, retry, MERGE,
+  **SEMANTIC_SIMILAR strictly >0.85**, **vector idx ONLINE 384 cosine**, **real 5000/10635/14736/
+  39882/2779**, validate, tests. **Inc 6** ✔ retrieval `retrieve(query,top_k=5,expand_graph=True)`,
+  **depth-2**, cycle+dup, dedup, **S=αV+βG α.7 β.3 G=1/(1+d)**, contract, **FAILED→vector preserved**,
+  tests. **Inc 7** ✔ LLM base+OpenAI+local(Ollama/TGI), no hard-coded creds, grounded prompt,
+  citations, insufficient, error, `rag_pipeline.py`, tests. **Real Ollama e2e passed.**
+- **Inc 8** ✔ Phase-3 **10-question** off/on comparison real artifact.
+- **Inc 9** ✔ evaluation: gold schema, **article-level gold stated**, top-10, **Recall@5/Recall@10/
+  MRR/ROUGE-L/BERTScore** (tested incl real BERTScore), config+model+dataset+aggregation+
+  per-question+aggregate, **optional fixed baseline**, report, `evaluate.py`. **Real matching
+  scenario (real PubMedQA+Neo4j) passed; strict matching honestly n=0** (source limitation documented).
+- **Inc 10** ✔ query decomposition (lightweight LLM, original kept, merge+dedup, simple not forced,
+  fallback) + **GDS projection + PageRank + Betweenness + normalized C + S_final=λS+(1−λ)C λ=.7**,
+  tests. **GDS 2.13 verified real.**
+- **Inc 11–13** ✔ **Vue 3+TS+Vite+Tailwind+Pinia+Router+Axios**, design tokens from reference
+  (Aspekta extracted + DM Mono, palette, 28px, dark/light, reduced-motion), **motion-v** scroll
+  reveals + stagger + counters + transitions, **Cytoscape** graph (pan/zoom/select/hover/highlight/
+  expand/fit), views Landing/Dashboard/Ask/Graph/Pipeline/Evaluation/Dataset/404, honest states,
+  responsive, a11y; **production build + 11 frontend tests + lint + typecheck green.**
+- **Inc 14** ✔ API routes + schemas + validation + error envelope; **Docker compose Neo4j+APOC+GDS
+  (+Ollama profile)**; **70 backend + 11 frontend tests**; **ruff + mypy + eslint + vue-tsc +
+  build green**; **real headless Chrome render + Vite proxy**; **secrets audit**; **README +
+  REQUIREMENTS + PLAN + ARCHITECTURE + API + inspection + eval report + .env.example**; git
+  milestones. **evaluation artifact generated.**
+- *Update tracking continues in final report.*

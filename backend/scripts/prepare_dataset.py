@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.dataset_service import DatasetService  # noqa: E402
+from app.services.dataset_service import DatasetService
 
 
 def main(argv: list[str] | None = None) -> int:

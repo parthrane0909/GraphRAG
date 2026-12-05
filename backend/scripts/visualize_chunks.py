@@ -8,9 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
-from app.services.embedding_service import embedding_service  # noqa: E402
-from app.services.visualization_service import plot_embeddings  # noqa: E402
+from app.core.config import get_settings
+from app.services.embedding_service import embedding_service
+from app.services.visualization_service import plot_embeddings
 
 
 def read_jsonl(path: Path) -> list[dict]:

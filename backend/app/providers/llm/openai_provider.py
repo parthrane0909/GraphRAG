@@ -48,7 +48,7 @@ class OpenAIProvider(LLMProvider):
                 temperature=s.llm_temperature if temperature is None else temperature,
                 max_tokens=s.llm_max_tokens if max_tokens is None else max_tokens,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise LLMProviderError("OpenAI request failed", detail=_safe(exc)) from exc
         choice = resp.choices[0]
         usage = getattr(resp, "usage", None)

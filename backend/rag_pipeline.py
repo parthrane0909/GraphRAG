@@ -14,12 +14,19 @@ from __future__ import annotations
 from app.models.generation import GenerationResponse
 from app.models.retrieval import RetrievalResponse
 from app.repositories.neo4j_repository import Neo4jRepository
-from app.services.llm_service import SYSTEM_PROMPT, build_evidence_prompt, extract_citations, get_llm_provider
+from app.services.llm_service import (
+    SYSTEM_PROMPT,
+    build_evidence_prompt,
+    extract_citations,
+    get_llm_provider,
+)
 from app.services.query_decomposition_service import QueryDecompositionService
-from app.services.retrieval_service import RetrievalService
 
 # re-export for convenience
-from app.services.retrieval_service import retrieve  # noqa: F401
+from app.services.retrieval_service import (
+    RetrievalService,
+    retrieve,  # noqa: F401
+)
 
 
 class GraphRAGPipeline:
@@ -85,7 +92,7 @@ class GraphRAGPipeline:
 
         try:
             resp = await self.provider.generate(messages, model=None, temperature=0.0)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             from app.core.exceptions import LLMProviderError
             raise LLMProviderError("Grounded generation failed", detail=str(exc)) from exc
 

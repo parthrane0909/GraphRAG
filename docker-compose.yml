@@ -1,0 +1,51 @@
+# GraphRAG infrastructure. Neo4j 5.26 + APOC + GDS; optional Ollama (local LLM) profile.
+# Start:   docker compose up -d neo4j
+# + LLM:   docker compose --profile llm up -d
+# Stop:    docker compose down            (keeps volumes)
+# Reset:   docker compose down -v         (DESTROYS data — explicit)
+# Logs:    docker compose logs -f neo4j
+# UI:      http://localhost:7474 (bolt://localhost:7687)  user neo4j / $NEO4J_PASSWORD
+
+name: graphrag
+
+services:
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: graphrag-neo4j
+    ports:
+      - "7474:7474"   # HTTP browser
+      - "7687:7687"   # Bolt
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-graphrag-password}"
+      NEO4J_PLUGINS: '["apoc","graph-data-science"]'   # APOC + GDS [DOC]
+      NEO4J_dbms_security_procedures_unrestricted: "gds.*,apoc.*"
+      NEO4J_dbms_security_procedures_allowlist: "gds.*,apoc.*"
+      NEO4J_dbms_memory_pagecache_size: "512M"
+      NEO4J_dbms_memory_heap_max__size: "1G"
+    volumes:
+      - neo4j-data:/data        # persistent graph
+      - neo4j-logs:/logs
+      - neo4j-plugins:/plugins
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD:-graphrag-password}", "RETURN 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama
+    container_name: graphrag-ollama
+    profiles: ["llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    # after start: docker compose exec ollama ollama pull qwen2.5:0.5b
+    restart: unless-stopped
+
+volumes:
+  neo4j-data:
+  neo4j-logs:
+  neo4j-plugins:
+  ollama-data:

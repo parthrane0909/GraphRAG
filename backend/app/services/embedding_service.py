@@ -17,7 +17,8 @@ class EmbeddingService:
     """Wraps SentenceTransformer. Lazy singleton model; thread-safe init."""
 
     def __init__(self) -> None:
-        self._model = None
+        self._model = None  # type: ignore[assignment]
+        # lazy SentenceTransformer
         self._lock = threading.Lock()
         self._model_name: str | None = None
 
@@ -41,8 +42,8 @@ class EmbeddingService:
                     name = get_settings().embedding_model
                     logger.info("Loading embedding model %s", name)
                     try:
-                        self._model = SentenceTransformer(name)
-                    except Exception as exc:  # noqa: BLE001
+                        self._model = SentenceTransformer(name)  # type: ignore[assignment]
+                    except Exception as exc:
                         raise EmbeddingError(f"Failed to load embedding model '{name}'", detail=str(exc)) from exc
                     self._model_name = name
         return self._model
@@ -61,7 +62,7 @@ class EmbeddingService:
                 normalize_embeddings=normalize,
                 show_progress_bar=False,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise EmbeddingError("Embedding generation failed", detail=str(exc)) from exc
         arr = np.asarray(emb, dtype=np.float32)
         if arr.ndim == 1:

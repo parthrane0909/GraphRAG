@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from app.core.config import get_settings
-from app.repositories.neo4j_repository import Neo4jRepository
-
 VECTOR_SEARCH = (
     "CALL db.index.vector.queryNodes($index_name, $k, $embedding) "
     "YIELD node, score "
