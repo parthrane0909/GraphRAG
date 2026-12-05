@@ -43,6 +43,13 @@ def main() -> int:
             multi_texts.append(r["text"])
             multi_labels.append(strat)
     if multi_texts:
+        # sample per strategy for speed + balance
+        import random
+        rng = random.Random(42)
+        sel = list(range(len(multi_texts)))
+        if len(sel) > 6000:
+            sel = rng.sample(sel, 6000)
+        multi_texts = [multi_texts[i] for i in sel]; multi_labels = [multi_labels[i] for i in sel]
         multi_emb = embedding_service.encode(multi_texts)
         plot_embeddings(multi_emb, multi_labels, "Strategy comparison — UMAP projection",
                         out_dir / "strategy_comparison.png", max_points=6000)
