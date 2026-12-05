@@ -1,0 +1,69 @@
+"""LLM provider factory + grounded generation."""
+
+from __future__ import annotations
+
+from app.core.config import get_settings
+from app.core.exceptions import LLMProviderError
+from app.models.generation import AnswerCitation, GenerationResponse
+from app.models.retrieval import RetrievedChunk
+from app.providers.llm.base import LLMMessage, LLMProvider
+from app.providers.llm.local_provider import LocalProvider
+from app.providers.llm.openai_provider import OpenAIProvider
+
+SYSTEM_PROMPT = (
+    "You are a careful scientific research assistant answering questions over PubMed abstracts.\n"
+    "RULES:\n"
+    "1. Use ONLY the retrieved scientific evidence provided. Do NOT fabricate scientific claims.\n"
+    "2. Distinguish EVIDENCE (what the cited chunks state) from INFERENCE (your reasoning).\n"
+    "3. If the evidence is insufficient to answer, say so explicitly.\n"
+    "4. Cite supporting sources as [article_id::chunk_id].\n"
+    "5. Be concise and precise; do not overstate. Answer in plain language."
+)
+
+EVIDENCE_TEMPLATE = """Question:
+{question}
+
+Retrieved scientific evidence (each item has article_id + chunk_id):
+{evidence}
+
+Instructions: Answer using only the evidence above. Cite [article_id::chunk_id]. \
+Separate 'Evidence' from 'Inference'. If insufficient, state that."""
+
+
+def get_llm_provider(provider: str | None = None) -> LLMProvider:
+    name = (provider or get_settings().llm_provider).lower()
+    if name == "openai":
+        return OpenAIProvider()
+    if name in ("local", "ollama", "tgi"):
+        return LocalProvider()
+    raise LLMProviderError(f"Unknown LLM provider: {name!r} (expected 'openai' or 'local')")
+
+
+def build_evidence_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
+    if not chunks:
+        evidence = "(no evidence retrieved)"
+    else:
+        lines = []
+        for i, c in enumerate(chunks, 1):
+            lines.append(
+                f"[{i}] article_id={c.article_id} chunk_id={c.chunk_id} "
+                f"(score={c.score:.3f}, vector={c.similarity_score:.3f}, graph={c.graph_relevance:.3f})\n"
+                f"    {c.text.strip()}"
+            )
+        evidence = "\n".join(lines)
+    return EVIDENCE_TEMPLATE.format(question=question.strip(), evidence=evidence)
+
+
+def extract_citations(answer: str, chunks: list[RetrievedChunk]) -> list[AnswerCitation]:
+    """Traceability: citations for chunks actually referenced + all evidence provided."""
+    cited: list[AnswerCitation] = []
+    seen: set[str] = set()
+    for c in chunks:
+        token = f"[{c.article_id}::{c.chunk_id}]"
+        key = f"{c.article_id}::{c.chunk_id}"
+        referenced = token in answer or c.chunk_id in answer
+        if referenced and key not in seen:
+            seen.add(key)
+            cited.append(AnswerCitation(article_id=c.article_id, chunk_id=c.chunk_id,
+                                        quote=c.text.strip()[:300], score=c.score))
+    return cited
