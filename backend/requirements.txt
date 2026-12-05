@@ -1,0 +1,53 @@
+# GraphRAG backend — pinned, mutually compatible versions (verified on Python 3.12, 2026-12-05).
+# Install: pip install -r requirements.txt
+# SciSpacy NER/sentence models are installed separately (see scripts/install_models.sh + README).
+
+# --- Web framework ---
+fastapi==0.165.2
+starlette==1.10.0
+uvicorn==0.55.0
+pydantic==2.14.4
+pydantic-core==2.50.5
+pydantic-settings==2.16.4
+httpx==0.29.0
+
+# --- LLM providers ---
+openai==3.65.0
+
+# --- Graph database ---
+neo4j==6.4.1
+
+# --- Embeddings / ML ---
+sentence-transformers==6.3.0
+torch==2.15.0
+transformers==5.26.0
+numpy==1.26.4            # scispacy requires numpy<2.0; pyarrow pinned to match
+scikit-learn==1.9.1
+hdbscan==0.8.44
+scipy==1.17.1
+
+# --- Scientific NLP ---
+spacy==3.7.5
+scispacy==0.6.2
+
+# --- Dataset ---
+datasets==2.19.2
+pyarrow==15.0.2
+pandas==2.2.3
+huggingface-hub==2.6.0
+
+# --- Evaluation ---
+rouge_score==0.1.2
+bert-score==0.3.13
+
+# --- Visualization ---
+matplotlib==3.11.2
+plotly==7.2.0
+umap-learn==0.6.0
+networkx==3.7
+
+# --- Testing / QA ---
+pytest==9.2.0
+pytest-asyncio==1.5.0
+ruff==0.17.6
+mypy==2.4.1

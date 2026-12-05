@@ -1,0 +1,48 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Node ---
+node_modules/
+dist/
+frontend/dist/
+*.local
+.npm/
+
+# --- Secrets / environment (never commit) ---
+.env
+.env.*
+!.env.example
+!backend/.env.example
+
+# --- Generated data artifacts ---
+backend/data/raw/
+backend/data/processed/
+backend/data/chunks/
+backend/data/evaluation/
+backend/data/**/*.jsonl
+backend/data/**/*.png
+!backend/data/.gitkeep
+*.log
+
+# --- Models / caches ---
+.hf_cache/
+.cache/
+~/.cache/
+backend/.cache/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
