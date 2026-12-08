@@ -1,0 +1,1124 @@
+GraphRAG — Whole-Repository Knowledge Bytes
+Reconnaissance note
+I inspected the current repository read-only on main. Source, tests, configuration, lockfile metadata, environment examples, Docker Compose, documentation, scripts, frontend/backend integration, and generated-asset references were checked. No secrets from .env, Neo4j volumes, caches, node_modules, .venv, dist, generated datasets, or model weights were read for content or printed.
+Exclusions: .git/, backend/.venv/, frontend/node_modules/, frontend/dist/, __pycache__/, .pytest_cache, .mypy_cache, .ruff_cache, backend generated data/, caches, temporary files, and generated artifacts. Trivial __init__.py, .gitkeep, screenshots, and assets are accounted for in the final map rather than receiving individual bytes. There are no CI workflows, application Dockerfiles, queues, workers, scheduled jobs, relational databases, or pyproject.toml; frontend/package-lock.json is lockfile version 3. There is no Git remote.
+Evidence labels: Observed means directly supported by source/config/test/runtime output inspected. Inferred means a conclusion derived from those facts, not a separate implemented feature.
+Verification run in this audit: backend 76 passed; frontend 14 passed; backend Ruff passed; backend mypy passed across 48 files; frontend ESLint passed; vue-tsc passed; Vite production build passed. git diff --check passed; working tree remained clean. These tests do not prove external services in every deployment; tests inspect which services they mock or require.
+Byte 1: What GraphRAG Science does
+Builds on: None — starting point  
+Connected to: backend/rag_pipeline.py, frontend/src/views/QueryView.vue, backend/app/services/retrieval_service.py, backend/app/services/llm_service.py  
+File / Location: README.md, REQUIREMENTS.md, backend/app/main.py
+In plain terms: A user asks a scientific question; the app finds real PubMed-abstract chunks, follows relationships in a knowledge graph, reranks evidence, asks an LLM to answer only from that evidence, and shows answer, citations, sources, scores, and graph connections.
+Why it exists: Simple vector RAG misses structural relationships and weak traceability. This implementation adds Neo4j expansion, score fusion, optional centrality/decomposition, and source checks without fabricating science.
+How it fits into the project: Backend GraphRAGPipeline performs retrieval + grounded generation; Vue QueryView submits one /api/v1/generation/answer request and renders returned retrieval + answer.
+The code:
+responses = await pipe.answer("What is p53 in cancer?")
+# GraphRAGPipeline.answer(..., top_k=5, expand_graph=True,
+#                         decompose=False, graph_rerank=False)
+What is happening: Retrieval produces RetrievalResponse; generation produces GenerationResponse, including verified article_id::chunk_id citations or explicit insufficient evidence.
+Evidence: Observed. Real Neo4j + Ollama + embedding end-to-end checks are also recorded in FINAL_REPORT.md; original Phase-4 matching limitations remain.
+Byte 2: Actual technology stack
+Builds on: Byte 1  
+Connected to: backend/requirements.txt, frontend/package.json, docker-compose.yml, backend/app/providers/llm/*  
+File / Location: README.md, docs/ARCHITECTURE.md
+In plain terms: The backend is Python/FastAPI; the frontend is Vue; graph storage is Neo4j; local inference is Ollama; embeddings and scientific NLP are Python libraries; no extra web frameworks or databases are introduced.
+Why it exists: Keep responsibilities modular and reproducible while avoiding unnecessary infrastructure.
+How it fits into the project: FastAPI calls services; services use Neo4j + Sentence Transformers + SciSpacy + an LLM provider; Vue calls FastAPI through /api.
+The code:
+{
+  "backend": ["Python 3.12", "FastAPI", "Pydantic v2", "Neo4j 6.4.1", "Sentence-Transformers", "SciSpacy", "OpenAI-compatible Ollama"],
+  "frontend": ["Vue 3", "TypeScript", "Vite", "Tailwind", "Pinia", "Vue Router", "Axios", "motion-v", "Cytoscape.js"],
+  "database": ["Neo4j 5.26-community", "APOC", "GDS", "vector index"],
+  "llm": ["Ollama", "qwen2.5:0.5b", "OpenAI API"]
+}
+What is happening: Pinned backend includes sentence-transformers==6.3.0, spacy==3.7.5, scispacy==0.6.2, hdbscan, scikit-learn, datasets, rouge_score, bert-score, umap-learn, networkx, matplotlib, plotly. Frontend package.json pins runtime/development dependency ranges; lockfile fixes actual versions. Separate SciSpacy models are installed by backend/scripts/install_models.sh. No SQLAlchemy, PostgreSQL, MongoDB, Redis, broker, SSE, WebSocket, or streaming LLM.
+Evidence: Observed.
+Byte 3: Repository structure
+Builds on: Bytes 1, 2  
+Connected to: all modules  
+File / Location: repository root
+In plain terms: Backend API/services/repositories/providers are separated from Vue views/components/stores/services; scripts run offline pipelines; infra and docs sit at root.
+Why it exists: A new developer can find API contracts, graph logic, retrieval logic, evaluation, and UI without reading generated files.
+How it fits into the project: Routes depend on services; services depend on repositories/providers/models; scripts reuse services; Vue depends only on backend API types.
+The code:
+GraphRAG/
+├── backend/
+│   ├── app/
+│   │   ├── api/routes/       health status ingestion chunking graph retrieval generation evaluation
+│   │   ├── core/             config exceptions logging
+│   │   ├── models/           Article Chunk Entity Retrieval Generation
+│   │   ├── services/         chunking embedding graph retrieval reranking LLM evaluation ...
+│   │   ├── providers/llm/    base local(Ollama/TGI) openai
+│   │   ├── repositories/     Neo4jRepository
+│   │   └── schemas/          requests responses
+│   ├── scripts/              dataset chunking graph visualization evaluation comparison ...
+│   ├── tests/{unit,integration,e2e}
+│   ├── data/{raw,processed,chunks,evaluation}   generated/ignored
+│   ├── requirements.txt .env.example rag_pipeline.py
+├── frontend/src/
+│   ├── views components/{common,layout,graph,visualization} services stores router types styles
+├── docs/  README REQUIREMENTS PLAN FINAL_REPORT docker-compose .env.example
+What is happening: Suggested empty layouts, composables, retrieval, and ui directories are not present. backend/app/schemas/responses.py contains unused response classes; app/schemas/responses.JobResponse does not imply background jobs.
+Evidence: Observed.
+Byte 4: Actual layered architecture
+Builds on: Byte 3  
+Connected to: app.main, routes, services, Neo4jRepository, GraphRAGPipeline, Vue apiClient  
+File / Location: docs/ARCHITECTURE.md, backend/app/main.py
+In plain terms: HTTP routes validate requests and delegate; services contain business logic; repositories run Cypher; providers isolate external LLM APIs; Vue renders backend results.
+Why it exists: External services remain replaceable, graph logic remains testable, API contracts remain explicit, and UI does not own retrieval correctness.
+How it fits into the project: frontend/src/services/api.ts → FastAPI /api/v1 → app/api/routes/* → app/services/* → Neo4j/LLM. Offline scripts/* call the same chunking/graph/evaluation services.
+The code:
+QueryView.submit
+  → apiClient.answer
+  → POST /api/v1/generation/answer
+  → generation_answer
+  → GraphRAGPipeline.answer
+  → RetrievalService.retrieve
+  → Neo4jRepository.run + embedding_service
+  → LLMProvider.generate
+  → GenerationResponse
+What is happening: It is a modular monolith, not microservices. retrieval.py exposes retrieve(query, top_k=5, expand_graph=True). rag_pipeline.py re-exports module-level retrieve and offers async GraphRAGPipeline.answer.
+Evidence: Observed.
+Byte 5: Backend application entry point
+Builds on: Byte 4  
+Connected to: backend/app/main.py, backend/rag_pipeline.py, uvicorn, app.core.config  
+File / Location: backend/app/main.py
+In plain terms: app.main:app is the server target; create_app() constructs FastAPI and registers middleware, exception handlers, routers.
+Why it exists: One reproducible application factory simplifies testing and startup.
+How it fits into the project: Uvicorn loads app, normally run from backend/; tests call create_app().
+The code:
+app = create_app()
+
+# typical:
+# uvicorn app.main:app --reload --host 127.0.0.1 --port 8010
+What is happening: _register_feature_routers includes ingestion, chunking, graph, retrieval, generation, evaluation in addition to health/status. Registration failures are not silently ignored. Router prefix is /api/v1. No command-line entry point or app startup inside __init__.py. Lifespan logs startup/shutdown; it does not preload embeddings, verify Neo4j, pull Ollama models, or create shared connections.
+Evidence: Observed.
+Byte 6: Lifecycle, CORS, error responses
+Builds on: Byte 5  
+Connected to: app.core.logging, app.core.exceptions, CORSMiddleware  
+File / Location: backend/app/main.py, backend/app/core/exceptions.py, backend/app/core/logging.py
+In plain terms: Application logs are sanitized, explicit origins are allowed, domain/validation/unexpected errors become consistent JSON errors.
+Why it exists: Prevent secret leakage, browser proxy confusion, inconsistent failure shapes, and raw exception exposure in production.
+How it fits into the project: Every route inherits FastAPI exception handlers; frontend apiErrorMessage reads error.message, error.code, detail.
+The code:
+{"error":{"code":"LLM_PROVIDER_ERROR","message":"Grounded generation failed","detail":"..."}}
+What is happening: GraphRAGError maps 500/404/422/503/502; Neo4j → 503, LLM/dataset/embedding → 502, invalid → 422. Request-validation errors omit rejected input. Unknown exceptions return detail only when APP_DEBUG=true. Secret-pattern sanitization redacts key/value, Bearer, bolt-password, sk-.... CORS uses comma-separated CORS_ORIGINS, allow_credentials=true, no *, allow_methods=["*"], allow_headers=["*"]. Cloudflare uses frontend /api, not CORS exposure. There is no authentication/authorization layer and no HTTP 401 emitted by GraphRAG.
+Evidence: Observed. No invented auth policy.
+Byte 7: Configuration and environment
+Builds on: Byte 5  
+Connected to: app.core.config, .env.example, backend/.env.example, frontend/.env.example, docs/DEPLOY_CLOUDFLARE.md  
+File / Location: backend/app/core/config.py, .env, backend/.env (ignored; contents not inspected)
+In plain terms: Settings reads process environment + local .env, applies safe code defaults, validates empties, caches one settings object.
+Why it exists: Model, graph, LLM, chunking, retrieval, dataset, ports, and paths can vary by environment without code changes.
+How it fits into the project: Services call get_settings(); env vars override file; backend .env + current .env are read. Frontend VITE_* belongs in frontend/.env, not backend; only VITE_API_TARGET is used.
+The code:
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+What is happening: Required secrets are not hard-coded; neo4j_password, openai_api_key, and local API key use Field(repr=False); secrets are not sent to Vue. get_settings() caches configuration, so restart/reset cache after env changes. @field_validator converts blank semantic_n_clusters, semantic_min_samples, llm_decomposition_model to None. Root HOST=0.0.0.0 in examples must not override explicit localhost binding when private exposure is unwanted. .gitignore excludes .env, .env.*, backend/frontend exceptions for safe .env.example, virtualenvs, artifacts, model weights, cloudflared credentials. Real .env must never be copied over or committed.
+Evidence: Observed. Safe .env.example values are placeholders, not real credentials.
+Byte 8: Article domain concept
+Builds on: Byte 3  
+Connected to: DatasetService, GraphService.ingest_articles, Neo4j Article, Chunk.article_id  
+File / Location: backend/app/models/article.py, backend/app/services/dataset_service.py
+In plain terms: Article represents one scientific paper/abstract with a stable ID; title, date, PMID, provenance, section names, and abstract are included when known.
+Why it exists: Chunks need traceable parents; metadata must not be invented.
+How it fits into the project: DatasetService creates Article; build_graph reads JSONL; GraphService writes (:Article {article_id,title,pub_date}).
+The code:
+article_id: str
+title: str | None = None
+pub_date: str | None = None
+abstract: str = ""
+section_names: list[str] = []
+pmid: str | None = None
+What is happening: article_id uses recovered PubMed ID when a real match exists, otherwise pubmed-<sha1(normalized text)[:16]>. stable_article_id hashes source content only; it does not claim a PubMed ID. Missing title/pub_date/PMID remain null. pub_date reads pub_date, publication_date, or date if provided. Source scientific_papers used here does not supply title/date/PMID; source metadata does not fabricate them.
+Evidence: Observed.
+Byte 9: Chunk domain concept
+Builds on: Byte 8  
+Connected to: ChunkingService, GraphService, JSONL, Neo4j Chunk  
+File / Location: backend/app/models/chunk.py, backend/scripts/chunker.py
+In plain terms: Chunk is a retrievable piece of an article with stable IDs, strategy, provenance, optional embedding.
+Why it exists: Retrieval, citation, graph construction, evaluation, and inspection all refer to chunks.
+How it fits into the project: Chunking emits chunks; build_graph embeds and writes them; retrieval returns RetrievedChunk; citations refer to chunk_id.
+The code:
+# Required JSONL contract
+{"article_id": "...", "chunk_id": "...", "text": "...", "strategy": "..."}
+What is happening: IDs are {article_id}::{strategy}::{seq:05d}. Strategies are fixed_token, sentence, semantic. Provenance includes sentence indices/start/end, token start/end, cluster_id, is_noise, chunk_index. Required output Chunk.required() omits provenance/embedding; *.provenance.jsonl stores model_dump(). Neo4j stores chunk_id, text, embedding, convenience article_id, linked by HAS_CHUNK. Neo4j vector schema itself requires only chunk_id,text,embedding, but retrieval needs article_id/article links.
+Evidence: Observed.
+Byte 10: Entity concept + conservative normalization
+Builds on: Byte 9  
+Connected to: EntityExtractionService, Entity, MERGE_MENTION, EntityExtractionService.normalize_entity_name  
+File / Location: backend/app/models/entity.py, backend/app/services/entity_extraction_service.py
+In plain terms: An Entity is a typed scientific mention linked from a chunk; names are lightly normalized, not aggressively merged.
+Why it exists: Shared entities create cross-paper/chunk traversal without losing distinct concepts.
+How it fits into the project: Neo4j (:Entity {name,type}); (:Chunk)-[:MENTIONS]->(:Entity); depth-2 retrieval finds other chunks mentioning same entity.
+The code:
+def normalize_entity_name(name: str) -> str:
+    s = " ".join(name.strip().strip(" .,;:!?()[]{}\"'`").split())
+    # actual regex cleanup; remove leading a/an/the + possessive; casefold
+What is happening: Normalization trims, collapses whitespace, strips surrounding punctuation, removes a leading a/an/the, removes 's, case-folds. It rejects empty/single-character results; it does not synonym-merge, stem, map p53/TP53 together, or remove scientific suffixes. Entity type comes from model ent.label_; surface_form retains extracted text. Neo4j MERGE key is (name,type). Entity.key() and dedupe_entities() implement in-memory dedup but build_graph uses Neo4j MERGE. Uniqueness (name,type). No entity-degree cutoff.
+Evidence: Observed; snippet simplified only after “actual regex cleanup.”
+Byte 11: Retrieval contract
+Builds on: Bytes 4, 9, 10  
+Connected to: RetrievalService, FastAPI RetrievalQueryRequest, Vue RetrievalResponse, evaluation  
+File / Location: backend/app/models/retrieval.py, backend/app/schemas/requests.py, frontend/src/types/index.ts
+In plain terms: Retrieval returns original query, initial vector hits, graph additions, final ranked chunks, IDs, scores, expansion status, and errors.
+Why it exists: Callers can inspect exactly what happened instead of assuming graph enhancement succeeded.
+How it fits into the project: /retrieval/query returns it; GraphRAGPipeline.answer attaches retrieval; QueryView renders it; evaluation reads chunk_ids.
+The code:
+retrieve(query: str, top_k: int = 5, expand_graph: bool = True)
+# S(c)=alpha*V(c)+beta*G(c); V,G in [0,1]; alpha+beta=1
+What is happening: RetrievedChunk has similarity_score (V), graph_relevance (G), graph_distance, score, source, article + chunk IDs, title/pub_date when available, centrality, final_score. source is vector, graph, or both. GraphExpansionStatus is DISABLED, SUCCESS, EMPTY, FAILED. graph_expansion_error is honest. source_article_ids + chunk_ids describe final_ranked_chunks, not the unbounded graph_expanded_results. Frontend API top_k allows 1–100; UI allows 1–50; app default 5. RetrievalService itself checks positive top_k, nonblank query, alpha+beta; it does not enforce API max 100. RetrievalResponse.subqueries exists but GraphRAGPipeline currently reports subqueries on GenerationResponse, not necessarily on retrieval_view.
+Evidence: Observed.
+Byte 12: Generation contract + verified citations
+Builds on: Byte 11  
+Connected to: GenerationResponse, AnswerCitation, llm_service, QueryView  
+File / Location: backend/app/models/generation.py, backend/app/services/llm_service.py
+In plain terms: Generation returns answer, verified citations, source/chunk IDs, evidence count, insufficient flag, model/provider, graph status, subquestions, retrieval.
+Why it exists: Callers can show evidence and check that claimed article::chunk citations refer to retrieved material.
+How it fits into the project: GraphRAGPipeline.answer creates it; FastAPI serializes it; QueryView renders answer, verified citations, source articles, evidence, subquestions.
+The code:
+citations = extract_citations(answer_text, evidence_chunks)
+# only keys in evidence: article_id::chunk_id
+What is happening: AnswerCitation has article_id, chunk_id, optional quote/score. extract_citations emits only retrieved evidence referenced in answer; quote is first 300 chars. evidence_count=len(evidence_chunks), not number of citations. chunk_ids + source_article_ids list actual evidence. source_article_ids excludes empty IDs. answer itself has already passed sanitize_citations. No claim that arbitrary scientific prose is automatically entailed by evidence; only explicit citation shape is checked.
+Evidence: Observed + tested.
+Byte 13: Neo4j repository
+Builds on: Byte 4  
+Connected to: GraphService, RetrievalService, GraphRerankingService, GraphStats, scripts  
+File / Location: backend/app/repositories/neo4j_repository.py
+In plain terms: Neo4jRepository wraps the official Neo4j Python driver with reads, writes, transactions, retry, UNWIND batching, and MERGE support.
+Why it exists: Keep Cypher/lifecycle/error handling out of services; make retry + batch ingestion reusable.
+How it fits into the project: Every route/service creates or injects it; routes close it; GraphService uses batched writes; retrieval uses run; GDS uses run.
+The code:
+repo.batched_write(query, rows, batch_size=500, key="rows")
+# query contains UNWIND $rows AS row; writes use session.execute_write
+What is happening: URI/user/password/database/max_retry/batch_size come from settings. _connect() lazily creates GraphDatabase.driver. run() returns dictionaries and retries ServiceUnavailable, SessionExpired, TransientError; run_write() retries transient write failures. Other Neo4jError maps Neo4jUnavailableError. verify_connectivity() swallows exceptions → False. close(). scalar(). No shared app-scoped driver pool was created; each normal request creates/closes a repository, while the driver itself has its own pooling internally. batched_write batches lists, sends separate transactions per batch, returns processed count. MERGE idempotency depends caller Cypher + uniqueness. clear_graph is not here; it is GraphService, not called by repository. No credentials are logged intentionally, but arbitrary upstream exception strings are passed through _safe_detail only pattern-redacted.
+Evidence: Observed.
+Byte 14: Neo4j schema + uniqueness
+Builds on: Byte 13  
+Connected to: GraphService.init_schema, CONSTRAINTS, MERGE_*, evaluation gold_chunks_for_article  
+File / Location: backend/app/services/graph_service.py
+In plain terms: Neo4j stores articles, chunks, entities, ownership, mentions, similar chunks; uniqueness prevents duplicate keys.
+Why it exists: Stable retrieval/citation identity, idempotent re-ingestion, accurate traversal.
+How it fits into the project: build_graph calls init_schema, then article/chunk/mention/similar ingestion. Retrieval assumes chunk_id, article_id, name,type, and HAS_CHUNK + MENTIONS.
+The code:
+(:Article {article_id, title, pub_date})
+(:Chunk   {chunk_id, text, embedding})  // embedding LIST<FLOAT>, dim 384
+(:Entity  {name, type})
+(:Article)-[:HAS_CHUNK]->(:Chunk)
+(:Chunk)-[:MENTIONS]->(:Entity)
+(:Chunk)-[:SEMANTIC_SIMILAR]->(:Chunk)
+What is happening: Constraints article_id_unique, chunk_id_unique, entity_key_unique. MERGE on Article.article_id, Chunk.chunk_id, Entity.name,type, relationship HAS_CHUNK, MENTIONS, SEMANTIC_SIMILAR. MERGE_CHUNK writes + updates text, embedding, article_id; it does not remove old relationships or recalculate SEMANTIC_SIMILAR on match. MERGE_ARTICLE ON MATCH uses coalesce(existing,new), not overwrite title/date. MERGE_MENTION could MERGE a chunk but build_graph ingests chunks first. clear_graph uses MATCH (n) DETACH DELETE n, explicitly destructive; build_graph --reset and API /graph/ingest reset=true can reach it. It was not run in this audit. No schema evolution/migration checks.
+Evidence: Observed.
+Byte 15: Neo4j vector index
+Builds on: Byte 14  
+Connected to: vector_index_ddl, VECTOR_SEARCH, EmbeddingService, retrieval  
+File / Location: backend/app/services/graph_service.py, backend/app/services/vector_service.py
+In plain terms: Neo4j has a 384-dimensional cosine vector index on Chunk.embedding; retrieval calls db.index.vector.queryNodes.
+Why it exists: Fast semantic search over real scientific chunks using the same embedding model/dimension as query vectors.
+How it fits into the project: GraphService.init_schema() creates it if absent; RetrievalService passes VECTOR_INDEX_NAME, top_k, query embedding.
+The code:
+CREATE VECTOR INDEX chunk_embedding_index IF NOT EXISTS
+FOR (c:Chunk) ON (c.embedding)
+OPTIONS {indexConfig: {
+  `vector.dimensions`: 384,
+  `vector.similarity_function`: 'cosine'
+}}
+What is happening: Setting EMBEDDING_DIMENSION changes app checks/DDL for a new index but does not prove existing Neo4j index dimensions; documented model/dimension must not change without migration. validate_embeddings checks embedding IS NULL + size(embedding), not finite values; vector_index_status lists type/state/property but not actual dimension. EMBEDDING_DIMENSION=384, all-MiniLM-L6-v2. Actual previously verified state ONLINE, 384, no invalid embeddings, index name chunk_embedding_index. SEMANTIC_SIMILARITY_THRESHOLD=0.85 is separate from vector index. APOC, GDS, and NEO4J_PLUGINS are infrastructure, not Python schema.
+Evidence: Observed; runtime verification recorded in project reports and relevant tests.
+Byte 16: Dataset service + reproducible 5,000
+Builds on: Byte 8  
+Connected to: scripts/prepare_dataset, scripts/download_dataset, ChunkingService, matching_pubmedqa, dataset_audit, dataset_config  
+File / Location: backend/app/services/dataset_service.py, backend/scripts/prepare_dataset.py, backend/scripts/download_dataset.py
+In plain terms: DatasetService.prepare() loads scientific abstracts + PubMedQA, samples abstracts reproducibly, finds matching questions, writes audit + processed artifacts.
+Why it exists: Build a reproducible real-data evaluation + graph corpus without silently expanding or inventing records.
+How it fits into the project: Processed selected_abstracts.jsonl feeds chunker.py; matching_pubmedqa.jsonl feeds evaluate.py; audit explains counts/missingness.
+The code:
+stream.shuffle(seed=seed, buffer_size=max(10_000, sample_size * 2)).take(sample_size)
+What is happening: Documented source alexaapo/scientific_papers, subset pubmed, sample_size=5000, seed=42. If documented source cannot resolve, recorded mirror armanc/scientific_papers; requested/resolved/fallback saved. Only train. Source PubMedQA pubmed_qa, alias qiaojin/PubMedQA, subset pqa_labeled. HF load_dataset. shuffle().take() is reproducible streaming shuffle, not claimed full-corpus uniform reservoir. Audit DatasetAudit records source selected/matching counts, missing IDs/metadata, usable eval, source totals, seed, versions/repo names, notes. total_source_records uses HF split num_examples. Outputs selected_abstracts, matching_pubmedqa, dataset_config, dataset_audit. Sampling does not target matching PubMedQA, which matters for matching count. No fake records.
+Evidence: Observed. Original matching n=0 / ~200 limitation is reported honestly in FINAL_REPORT.md.
+Byte 17: PubMedQA matching + gold mapping
+Builds on: Byte 16  
+Connected to: _build_qa_index, _filter_matching_qa, QARecord, evaluation  
+File / Location: backend/app/services/dataset_service.py, backend/scripts/evaluate.py, backend/notebooks/evaluation_report.md
+In plain terms: Questions are retained only if their real PubMed ID is among selected article IDs; PubMed IDs can be recovered conservatively from abstract text matching.
+Why it exists: Keep evaluation aligned to questions whose source article is in the selected corpus; avoid claiming chunk-level gold that was not verified.
+How it fits into the project: matching supplies gold_article_id, reference_answer, question; gold_chunks_for_article fills gold_chunk_ids; reference_answer is PubMedQA long_answer.
+The code:
+matching = _filter_matching_qa(qa_raw, qa_index, selected_pmids, pubmedqa_dataset)
+gold = {"question_id": "...", "gold_article_id": "...",
+        "gold_chunk_ids": [], "reference_answer": "..."}
+What is happening: _build_qa_index maps normalized concatenated PubMedQA contexts, first 200 normalized chars, to pubid. Scientific abstract normalized first 200 chars can recover pubid. normalize_text lowercases, collapses whitespace, strips non [a-z0-9 ]. selected_pmids contains recovered PMIDs + article IDs. _filter_matching_qa uses pubid. question_id = pubid + ':' + stable_article_id(question + pubid, prefix='q'). QARecord separately has context abstracts + final_decision. gold_chunk_ids in output matching file starts []; evaluation queries all chunks Article-[:HAS_CHUNK]->Chunk. Relevance is article-level, not manually verified chunk-level. If q.gold_chunk_ids exists it is used; if matching source has no article chunks, recall is 0; recall_at_k returns 0 for empty gold. No silent expansion.
+Evidence: Observed + tested real matching + honest actual n=0 original report.
+Byte 18: Sentence splitting + tokenization
+Builds on: Byte 9  
+Connected to: ChunkingService, SentenceSplitter, _tokenizer, sentence/semantic/fixed chunking  
+File / Location: backend/app/services/preprocessing_service.py, backend/app/services/chunking_service.py
+In plain terms: Sentences are split in original order; token counting/encoding uses the same all-MiniLM-L6-v2 tokenizer; science model fallbacks protect sentence segmentation.
+Why it exists: Consistent boundaries + reproducible 100-token baseline + scientific abstracts.
+How it fits into the project: Fixed uses raw token IDs; sentence uses token counts; semantic embeds individual sentences; fallback keeps no sentence intentionally dropped.
+The code:
+ids = tokenizer.encode(text, add_special_tokens=False)
+n_tok = len(tokenizer.encode(sentence, add_special_tokens=False))
+What is happening: normalize_whitespace first converts all whitespace to single spaces and strips; original punctuation/case remains. SentenceSplitter tries en_core_sci_sm, en_core_web_sm, blank sentencizer, regex. It disables NER/tagger/lemmatizer/attribute_ruler. spacy sentence parser remains if present; sentencizer only added if no parser. Regex fallback boundary after .!?. No sentence is filtered except empty. HF AutoTokenizer.from_pretrained(EMBEDDING_MODEL). No special tokens. Sentence order retained. Fixed decoding reconstructs tokenized text rather than slicing original character spans.
+Evidence: Observed + tested.
+Byte 19: Fixed-token chunking
+Builds on: Byte 18  
+Connected to: ChunkingService._fixed_token, scripts/chunker.py, fixed_token.jsonl, optional evaluation baseline  
+File / Location: backend/app/services/chunking_service.py
+In plain terms: Cut abstracts into consecutive 100-token pieces with no overlap; keep tail; stop when source tokens end.
+Why it exists: A deterministic simple baseline against sentence/semantic chunking.
+How it fits into the project: One of three outputs; fixed_token chunks can feed build_graph --chunks-name fixed_token; optional evaluation needs baseline-ingested graph + ::fixed_token:: IDs.
+The code:
+n = cfg.fixed_chunk_tokens       # default 100
+overlap = cfg.fixed_chunk_overlap # default 0
+step = max(1, n - overlap)
+piece = ids[start : start + n]
+What is happening: FIXED_CHUNK_TOKENS=100, FIXED_CHUNK_OVERLAP=0. range(0,len(ids),step). piece_text=decode(piece,...). token_start/end. n<=0 rejected. Final incomplete piece retained. Empty abstract/no IDs produce no chunk. overlap itself isn't validated <n, but baseline uses zero. Decoded chunks need not reproduce original whitespace. If piece_text empty it would skip emission. Exactly no overlap under baseline. ChunkingRunRequest strategy, sample_size, clusterer, n_clusters; no overlap API override.
+Evidence: Observed + exact test.
+Byte 20: Sentence-boundary chunking
+Builds on: Byte 18  
+Connected to: ChunkingService._sentence, sentence.jsonl, SENTENCE_CHUNK_TOKEN_LIMIT  
+File / Location: backend/app/services/chunking_service.py
+In plain terms: Accumulate whole sentences until adding another would exceed a configurable token budget; emit final incomplete chunk.
+Why it exists: Better reading/citation units than mid-sentence cuts while bounding evidence size.
+How it fits into the project: Second of three chunking strategies; output order + sentence indices retained.
+The code:
+if cur and cur_tokens + n_tok > limit:
+    flush()
+cur.append(sent); cur_idx.append(i); cur_tokens += n_tok
+if cur_tokens >= limit:
+    flush()
+flush()
+What is happening: SENTENCE_CHUNK_TOKEN_LIMIT=256, not fixed baseline 100. If current nonempty + next sentence would exceed limit, flush current first. If cur_tokens >= limit, flush. flush() joins sentences with spaces, removes empty, records original sentence indices/start/end. Final flush(). Original sentence order. limit<=0 rejected. A single sentence longer than limit is not split; it remains a whole-sentence chunk. An already cur_tokens==limit chunk would already have flushed. sentence limit is not 100. Chunk.required() hides provenance in required JSONL; separate provenance file.
+Evidence: Observed + tested.
+Byte 21: Semantic clustering chunking
+Builds on: Bytes 18, 19, 20  
+Connected to: ChunkingService._semantic, _cluster, _attach_noise_to_nearest, embedding_service, hdbscan, AgglomerativeClustering  
+File / Location: backend/app/services/chunking_service.py, scripts/chunker.py, scripts/visualize_chunks.py
+In plain terms: Embed every sentence, cluster sentences within each article, make each cluster a chunk, restore original sentence order inside cluster; noise is never discarded.
+Why it exists: Group semantically related sentences rather than relying only on length/boundary.
+How it fits into the project: Third strategy; generated semantic.jsonl; clustering params + noise handling recorded in ChunkingConfig, CLI, provenance; UMAP visualization color-codes cluster_id.
+The code:
+emb = embedding_service.encode(sents, normalize=True)
+labels = _cluster(emb, cfg)
+clusters[label].append(original_sentence_index)
+idxs_sorted = sorted(idxs)
+ordered_text = " ".join(sents[i] for i in idxs_sorted)
+What is happening: Clustering is per article, not cross-article. article_id retained. HDBSCAN default min_cluster_size=max(2,cfg...), min_samples, cluster_selection_epsilon, metric="euclidean" on normalized embeddings; label=-1 noise. agglomerative uses cosine average; n_clusters if provided, else distance_threshold=0.5, n_clusters=None. Output clusters ordered by first sentence; inside cluster sorted; noise isn't dropped. Correction to simplified “noise→singleton” wording: in semantic_novelty_handling="singleton", all -1 noise sentences in an article are emitted together as one noise chunk, not one chunk per noise sentence. Noise cluster_id=None, is_noise=True. In "nearest", _attach_noise_to_nearest assigns noise to cluster of nearest clustered sentence by cosine/dot on normalized vectors. If all labels -1, "nearest" cannot attach; if one sentence it is trivially emitted. Recovery check logs + recovers missing sentence. Unknown clusterer falls through HDBSCAN; unknown noise mode behaves singleton. Single-sentence article shortcut. 
+Evidence: Observed. No silently-dropped sentence test; noise-grouping distinction is important.
+Byte 22: ChunkingService + CLI outputs
+Builds on: Bytes 19–21  
+Connected to: scripts/chunker.py, ChunkingConfig, scripts/prepare_dataset, API /chunking/run, GET /chunks  
+File / Location: backend/app/services/chunking_service.py, backend/scripts/chunker.py, backend/app/api/routes/chunking.py
+In plain terms: Select fixed_token, sentence, semantic, or all; read articles; write required JSONL + provenance.
+Why it exists: Reproducible offline pipeline + convenient smoke runs + API access.
+How it fits into the project: scripts/chunker.py inserts backend root in sys.path, reads selected_abstracts.jsonl, writes CHUNK_OUTPUT_DIR.
+The code:
+python scripts/chunker.py --strategy all --sample-size 25
+python scripts/chunker.py --strategy semantic --clusterer agglomerative --n-clusters 4
+What is happening: chunk_article, chunk_articles, _chunk_id. CLI --sample-size truncates articles, --input, --output-dir, --clusterer, --n-clusters. STRATEGY_FILES: fixed_token, sentence, semantic. sample_size CLI if args.sample_size, so zero does not slice. Unknown strategy ValueError. scripts/chunker name deliverable. API /chunking/run reads same source; if req.sample_size, sample_size=0 doesn't truncate; it can overwrite generated JSONL; no provenance write in API. API returns counts, not chunks. Heavy API chunking runs synchronously inside async route; no background job. GET /chunks reads generated files, not Neo4j; scans then paginates offset/limit, filters strategy, article_id, returns only four required fields. total before paging. strategy isn't validated against enum; unknown simply returns empty. get_chunking_service exists.
+Evidence: Observed.
+Byte 23: Embedding service
+Builds on: Byte 18  
+Connected to: embedding_service, GraphService, RetrievalService, ChunkingService, build_graph, sentence-transformers  
+File / Location: backend/app/services/embedding_service.py
+In plain terms: One reused SentenceTransformer converts sentence/chunk/query text to 384 float32 vectors; output shape + finite generation + dimension are checked.
+Why it exists: Consistent semantic space + efficient model reuse + safe accelerated/CPU execution.
+How it fits into the project: all-MiniLM-L6-v2; chunks normalize=true for semantic clustering; Neo4j graph stores raw chunk embeddings with normalize=false; query embed_one uses normalize=false, because _cosine + Neo4j cosine handle normalization. 
+The code:
+model.encode(texts, batch_size=bs, convert_to_numpy=True,
+             normalize_embeddings=normalize, show_progress_bar=False)
+What is happening: Lazy thread-safe initialization; cached _model; model_name; dimension; embedding_batch_size=64; bs=batch_size or settings..., meaning explicit batch_size=0 falls back. encode([]) returns (0,384). 1D output reshaped. arr cast float32. arr.shape[1] would fail on malformed output, normally converted EmbeddingError. Output embed_one. CPU fallback + accelerated retry. Preferred device cuda if torch.cuda.is_available, else cpu; cuda:0 runtime check + model.to("cpu") retry. Failed accelerated init retries CPU; failed CPU init EmbeddingError. Encoding failure on CPU re-raised; accelerated retry only retries cuda. EmbeddingError. Document cosine doesn't require stored unit normalization. CPU-only tested logic; actual runtime in prior report used CUDA with CPU fallback not separately hardware-tested. 
+Evidence: Observed + tested. Model itself np.isfinite checked on generated vectors in tests, but retrieval + Neo4j DB don't fully verify pre-existing finite DB vectors.
+Byte 24: Scientific entity extraction backend
+Builds on: Byte 10, Byte 23  
+Connected to: build_graph, EntityExtractionService, SciSpacy, spaCy  
+File / Location: backend/app/services/entity_extraction_service.py, backend/scripts/install_models.sh, backend/requirements.txt
+In plain terms: SciSpacy extracts typed scientific entities per chunk; spaCy fallback; safe empty/noise handling.
+Why it exists: Structural shared concepts across scientific literature without relying only on semantic similarity.
+How it fits into the project: Every chunk emits {chunk_id,name,type} mentions into Neo4j.
+The code:
+nlp = spacy.load("en_ner_bionlp13cg_md", disable=["tagger", "lemmatizer", "attribute_ruler"])
+doc = nlp(text)
+ent = (normalize_entity_name(ent.text), ent.label_ or "ENTITY")
+What is happening: SCISPACY_NER_MODEL=en_ner_bionlp13cg_md; types in project report include GENE_OR_GENE_PRODUCT, DISEASE, SIMPLE_CHEMICAL, ORGANISM, etc. BioNLP13CG inventory comes from model; source doesn't hard-code all types. Sentence model en_core_sci_sm; fallback en_core_web_sm. install_models.sh uses SciSpacy release v0.5.4, en_core_sci_sm, en_ner_bionlp13cg_md, spaCy en_core_web_sm. First available model wins; if none _backend="none", returns [] + error log, not fail chunk ingestion. Original EntityExtractionService.extract_batch exists. No clinical claims. No entity type normalization beyond preserving label_.
+Evidence: Observed. Model availability determines actual extraction.
+Byte 25: Graph article/chunk ingestion + embeddings
+Builds on: Bytes 8, 9, 13, 14, 23  
+Connected to: scripts/build_graph, GraphService, MERGE_ARTICLE, MERGE_CHUNK, HAS_CHUNK, article metadata  
+File / Location: backend/scripts/build_graph.py, backend/app/services/graph_service.py
+In plain terms: build_graph.py reads processed articles + chosen chunk JSONL, generates all chunk embeddings, inserts articles/chunks in batches, links ownership.
+Why it exists: Populate a validated real Neo4j graph from Phase-1 output.
+How it fits into the project: scripts/chunker → scripts/build_graph → retrieval. articles, chunks, mentions, SemanticSimilar. 
+The code:
+python scripts/build_graph.py \
+  --articles data/processed/selected_abstracts.jsonl \
+  --chunks-name semantic --batch-size 500
+What is happening: --chunks-name overrides --chunks; fixed_token, sentence, semantic. --batch-size. --reset explicitly clears entire graph first. --skip-similarity. Chunking output has no embeddings; build_graph computes. zip(chunks, emb). It assumes article_id, chunk_id, text. MERGE_CHUNK requires matching Article; MERGE_ARTICLE runs first. MERGE_ARTICLE reads article title, pub_date. MERGE_CHUNK article_id. Existing articles/chunks MERGE, not duplicates. Re-embedding happens even when DB already has embeddings (no reuse check in this script); EmbeddingService reuses model, not prior vector output. Batch writes transaction-safe per batch, not entire ingestion one transaction. On exception no automatic rollback across earlier batches; idempotent MERGE permits safe rerun if underlying issue fixed. Neo4j checks verify_connectivity, returns 3 if unavailable, 2 if chunks missing. graph_stats.json. No dataset reingestion was performed.
+Evidence: Observed.
+Byte 26: Entity mentions ingestion
+Builds on: Byte 24, Byte 25  
+Connected to: EntityExtractionService, MERGE_MENTION, MENTIONS, Entity, Chunk  
+File / Location: backend/scripts/build_graph.py, backend/app/services/graph_service.py
+In plain terms: Extract entities from each chunk and insert idempotent chunk→entity links.
+Why it exists: Enables shared-entity graph traversal + relationship exploration.
+How it fits into the project: Hop1/Hop2 retrieval and Knowledge Graph /graph/subgraph both read MENTIONS; GDS projects it.
+The code:
+for ent in entity_extraction_service.extract(c["text"], article_id=..., chunk_id=...):
+    mentions.append({"chunk_id": c["chunk_id"], "name": ent.name, "type": ent.type})
+g.ingest_mentions(mentions, batch_size=args.batch_size)
+What is happening: article_id, source_chunk_id, surface_form in Entity model aren't stored on Neo4j Entity; only name,type. MERGE_MENTION creates chunk if absent but doesn't link HAS_CHUNK; build_graph order prevents that. Mention rows aren't pre-deduped in Python; Neo4j MERGE + uniqueness prevents duplicates. Batch totals count input mentions, not necessarily newly created DB relationships. No entity frequency/degree filter. If NER unavailable, no mentions. Existing MENTIONS aren't removed on chunk re-ingestion; stale links can persist if text/entities change. No automatic reconciliation.
+Evidence: Observed.
+Byte 27: SEMANTIC_SIMILAR construction
+Builds on: Byte 14, Byte 23  
+Connected to: GraphService.create_semantic_similarities, MERGE_SEMANTIC_SIMILAR, build_graph, GDS, Knowledge Graph SEMANTIC_SIMILAR  
+File / Location: backend/app/services/graph_service.py
+In plain terms: Compare 384-dim chunk vectors by cosine and create directed SEMANTIC_SIMILAR links only for real pairs scoring strictly greater than 0.85.
+Why it exists: Add explicit strong semantic relationships beyond shared entities; preserve documented threshold exactly.
+How it fits into the project: build_graph runs after chunks inserted; output score; graph visualization samples it; GDS projection can traverse it in either direction in KG, though GDS projection itself uses undirected matching.
+The code:
+js = np.where(row > thr)[0]         # strictly >
+if int(j) > i:                       # only j>i pair, no self/duplicate
+    pairs.append({"a": ids[i], "b": ids[int(j)], "score": ...})
+What is happening: threshold=SEMANTIC_SIMILARITY_THRESHOLD default 0.85. _as_float_list validates numeric dim 384; zero norm set to 1 to avoid division by zero; score exactly 0.85 excluded. Pair once i<j, created a→b. MERGE + no explicit relationship uniqueness constraint, but pair logic + MERGE avoids duplicate output from this run. Comparison set is only chunks passed in, not automatically all pre-existing DB chunks; incremental chunks don't trigger full-db recompute. Existing relationships aren't removed if no longer qualifying. Nonfinite vectors aren't explicitly filtered. block=512. Batched output. No SEMANTIC_SIMILAR use in mandatory retrieval expansion; mandatory expansion is MENTIONS. Score doesn't alter retrieval V except separate graph itself. Threshold not changed. 
+Evidence: Observed + exact unit test including 0.85 exclusion + real DB count.
+Byte 28: Vector search query
+Builds on: Byte 15, Byte 23  
+Connected to: RetrievalService, VECTOR_SEARCH, _cosine, _normalize_similarity, source articles  
+File / Location: backend/app/services/vector_service.py, backend/app/services/retrieval_service.py
+In plain terms: Neo4j vector index returns nearest chunks; app recomputes cosine V and maps it to [0,1]; article metadata attached when present.
+Why it exists: Accurate scoring + traceability + independent verification.
+How it fits into the project: VECTOR_SEARCH results are called seeds, retained initial_vector_results, merged + reranked.
+The code:
+v = _normalize_similarity(_cosine(q_vec, emb))
+# _normalize_similarity(cos)=clamp((cos+1)/2,0,1)
+What is happening: Neo4j ORDER BY score DESC, $k=top_k. score AS vector_score is returned but app's similarity_score uses app-computed _cosine, not Neo4j vector_score. Index selection itself uses Neo4j score. _cosine returns 0 for zero norm. article_id=coalesce(Chunk.article_id,Article.article_id,''); article_title, article_pub_date. Article-[:HAS_CHUNK]->Chunk. text, embedding. initial_vector_results snapshot G=1,d=0, score=V, source=vector, G not recomputed after final fusion snapshot but final rank mutates shared seeds! 
+Important nuance: initial = [c.model_copy()...] snapshots before final=rank(...); rank mutates original seeds, not initial. Safe. V=(cos+1)/2, not raw cosine. similarity_score, graph_relevance, graph_distance, score. source_article_ids. 
+Evidence: Observed + real retrieval + tested.
+Byte 29: Depth-two graph expansion
+Builds on: Byte 28, Byte 26  
+Connected to: RetrievalService._expand_graph, HOP1_QUERY, HOP2_QUERY, GRAPH_EXPANSION_DEPTH, GraphExpansionStatus, Knowledge Graph  
+File / Location: backend/app/services/retrieval_service.py
+In plain terms: Starting from vector chunks, find other chunks sharing an entity; then chunks sharing another entity with hop-1 chunks; cap depth 2; prevent cycles/duplicates.
+Why it exists: Recover related evidence not found by vector proximity while preserving bounded traversal.
+How it fits into the project: expand_graph=true; output graph_expanded_results + final merged; expand_graph=false skips all expansion.
+The code:
+MATCH (seed:Chunk)-[:MENTIONS]->(e:Entity)<-[:MENTIONS]-(other:Chunk)
+WHERE seed.chunk_id IN $seed_ids AND other.chunk_id <> seed.chunk_id
+-- hop2 uses seeds=hop1, exclude=seeds+hop1
+What is happening: Exact required (:Chunk)-[:MENTIONS]->(:Entity)<-[:MENTIONS]-(:Chunk). max_depth=2; “depth” here means two repeated chunk-hop patterns; raw graph edge length to a hop-1 chunk is 2, to hop-2 is 4. Hop1 d=1,G=1/2; hop2 d=2,G=1/3; seeds d=0,G=1. RETURN DISTINCT, seen, exclude, results, hop1_ids. Seed IDs excluded; hop1 excluded from hop2; duplicate min merging. other.chunk_id checks seed, but global seen handles cycles across results. Article HAS_CHUNK + SEMANTIC_SIMILAR not part of this expansion. OPTIONAL_MATCH isn't used; matching chunks need MENTIONS. Failure anywhere in expansion returns FAILED; already retrieved vector seeds remain; final=seeds, initial preserved, graph_expanded=[], no silent SUCCESS. EMPTY means expansion ran + no new chunks; DISABLED; SUCCESS. graph_expansion_error. No entity-degree cutoff. 
+Evidence: Observed + tested + actual huge graph_expanded_results possible on dense entity graph; output bounding does not prune expansion. 
+Byte 30: Retrieval score fusion + output bounding
+Builds on: Bytes 28, 29  
+Connected to: reranking_service, RetrievalService, evaluation Recall@k, frontend score displays  
+File / Location: backend/app/services/reranking_service.py, backend/app/services/retrieval_service.py, frontend/src/views/PipelineView.vue
+In plain terms: S(c)=α V(c)+β G(c), with normalized V/G, α=0.7, β=0.3, G=1/(1+d); sort; output bounded separately.
+Why it exists: Blend semantic relevance + graph proximity while retaining relevant vector hits; keep payload/UI manageable.
+How it fits into the project: Final evidence in GraphRAGPipeline comes from chunks; retrieval final_ranked_chunks; UI S, V, G, d. Evaluation uses chunk_ids which derives final.
+The code:
+S = alpha * V + beta * G
+# G(d)=1/(1+max(0,d)); unknown d=1; G in (0,1]
+ranked.sort(key=(S,V), reverse=True)
+final = ranked[:max(top_k,10)]
+What is happening: FUSION_ALPHA, FUSION_BETA, sum checked 1e-6. Request alpha/beta can override if sum=1. fuse_score, graph_relevance, normalize_similarity, fusion_params. rank. normalize_similarity helper itself doesn't clamp; retrieval does. Seeds G=1. Does not implement extra normalized graph relevance rescaling across result pool; G comes from 1/(1+d). centrality separate. cap=max(top_k,10), which can return more than top_k, contradicts reading output as strictly top_k but preserves expanded + evaluation@10. expand_graph=false still cap=max(top_k,10), but only top_k merged vector seeds exist, so at most top_k. graph_expanded_results full expansion list, uncapped. No entity-degree cutoff; output cap not documented pruning inside expansion. final chunk IDs dedup.
+Evidence: Observed + tested.
+Byte 31: Query decomposition
+Builds on: Byte 30  
+Connected to: QueryDecompositionService, GraphRAGPipeline, LLMProvider, API /query/decompose, GenerationAnswerRequest.decompose, QueryView  
+File / Location: backend/app/services/query_decomposition_service.py, backend/rag_pipeline.py, backend/app/api/routes/generation.py
+In plain terms: Optionally ask a lightweight LLM to split complex questions into at most four relevant subquestions, retrieve each + original, merge/dedup evidence, then answer.
+Why it exists: Multi-hop questions may need evidence reachable from different subquestions.
+How it fits into the project: decompose=true in Ask/API; original basic path remains when simple/complex=false/LLM failure.
+The code:
+{"complex": true, "subquestions": ["subquestion 1", "subquestion 2"]}
+What is happening: _looks_complex checks length>200, multiple ?, keywords and/or/compare/vs/relationship.... No LLM call for clearly simple unless force. force=True triggers + complex_flag. force=False doesn't suppress _looks_complex; only force is None controls heuristic. effective_decomposition_model, temp0, max512. _parse_json extracts first greedy {...}; no JSON schema validation; cap4; blanks removed. Original question preserved in result, included as d["original_question"] retrieval. _merge_dedup stable chunk_id, keeps first encountered + score, sorts final_score or score. No recalculation/fusion across multiple retrievals beyond _merge_dedup. expansion_status uses first response when decomposition, not aggregate FAILED; retrieval_view original + query, final; retrieval_view.subqueries not set. GenerationResponse.subqueries. LLM error → fall back basic; empty retrieval_view retrieval + no evidence response shape differs if original retrieval itself failed. Standalone /query/decompose. Simple question not mandatory.
+Evidence: Observed + tested.
+Byte 32: Neo4j GDS centrality reranking
+Builds on: Byte 30, Byte 29  
+Connected to: GraphRerankingService, apply_centrality, CENTRALITY_ALGORITHM, CENTRALITY_LAMBDA, GDS, GenerationAnswerRequest.graph_rerank, QueryView  
+File / Location: backend/app/services/graph_reranking_service.py, backend/app/services/reranking_service.py, backend/rag_pipeline.py
+In plain terms: Project retrieved chunks + relevant entities, run PageRank or Betweenness, normalize centrality, blend it with existing retrieval score.
+Why it exists: Structurally important evidence can supplement—not replace—semantic/graph relevance.
+How it fits into the project: graph_rerank=true; after optional query decomposition; chunks=GraphRerankingService(...).rerank(chunks); evidence_chunks uses reranked top_k; retrieval_view final output.
+The code:
+S_final(c) = lambda * S_retrieval(c) + (1-lambda) * C(c)
+C_normalized=(C_raw-min(raw))/(max(raw)-min(raw))
+lam = 0.7
+# default CENTRALITY_ALGORITHM="pagerank"; alternative="betweenness"
+What is happening: project_subgraph(name="graphrag_rerank"); drops existing projection; GDS gds.graph.project.cypher; nodes Chunk.chunk_id IN $chunkIds + Entity connected by incoming MENTIONS; relationships MENTIONS|SEMANTIC_SIMILAR, undirected -[r]-, validateRelationships=false. GDS relationship projection isn't actually restricted to retrieved chunks + entities in its MATCH; relationship query emits source/target among all matching DB nodes. Neo4j GDS validateRelationships=false handles source/target not projected, so effective projected edges rely on GDS filtering; source query inspection alone can't promise only subgraph-internal edges. Full repo prior report claims projection scoped; current source shows this nuance. PageRank gds.pageRank.stream; Betweenness gds.betweenness.stream; any other algorithm silently chooses PageRank. Returned n, score. IDs read chunk_id. scores defaults 0 for retrieved chunks; centrality normalization uses raw values for all supplied keys; apply_centrality min/max over centrality.values, which includes default zeros, then c.centrality=raw-min/range. With real GDS PageRank scores + default zeros, normalization may not map actual returned min→0/max→1 unless actual min=0. apply_centrality test with exactly keys passes. lambda or isn't used; explicit None defaults only. 0.0 honored. final_score. Sorting (final_score or 0.0,score), final_score=0 same. If projection fails returns zeros; if centrality query fails returns zeros; C=0 leaves S_final=lambda*S, not original S. No silent claim C computed. GraphRerankingService graph_drop called in run, no result consumption concerns observed. Projection dropped in finally after query; dropped before projection; on projection failure returns zeros without finally drop attempt. 
+Evidence: Observed + real PageRank/Betweenness tested; projection wording verified. Correct interpretation of GDS projection scope is source-level, not reclaiming earlier output. 
+Byte 33: LLM provider abstraction
+Builds on: Byte 6  
+Connected to: LLMProvider, LLMMessage, LLMResponse, get_llm_provider, LocalProvider, OpenAIProvider, QueryDecompositionService, GraphRAGPipeline, evaluation  
+File / Location: backend/app/providers/llm/base.py, backend/app/services/llm_service.py
+In plain terms: Business logic calls an async generate(messages,model,temperature,max_tokens) interface returning text + model/provider/token usage, not a concrete SDK.
+Why it exists: Swap local Ollama/TGI/OpenAI without rewriting retrieval/evaluation; test with fake providers.
+How it fits into the project: LLM_PROVIDER=local|openai|ollama|tgi factory; local accepts local, ollama, tgi. LLM_MODEL, LLM_DECOMPOSITION_MODEL, LLM_TEMPERATURE, LLM_MAX_TOKENS, LLM_TIMEOUT_SECONDS. 
+The code:
+resp = await provider.generate(
+    [LLMMessage(role="system", content=...), LLMMessage(role="user", content=...)],
+    model=None, temperature=0.0,
+)
+What is happening: LLMMessage.role, content. LLMResponse.text, model, provider, optional prompt/completion tokens, finish_reason. provider class name. No tools/function calling, no streaming. Provider errors are LLMProviderError. Unit tests inject FakeProvider, HallucinatingProvider, BadProvider, StubProvider. A stubbed LLM test is not a real LLM integration test; actual Ollama tested separately in prior verification.
+Evidence: Observed + tested.
+Byte 34: Local Ollama/TGI provider
+Builds on: Byte 33  
+Connected to: LocalProvider, Ollama Docker Compose llm, LOCAL_LLM_*, docs/DEPLOY_CLOUDFLARE  
+File / Location: backend/app/providers/llm/local_provider.py, docker-compose.yml, backend/scripts/install_models.sh
+In plain terms: LocalProvider sends OpenAI-compatible non-streaming chat requests to Ollama or TGI; no external API key needed.
+Why it exists: Private, reproducible scientific answers + local qwen2.5:0.5b.
+How it fits into the project: FastAPI host uses LOCAL_LLM_BASE_URL=http://localhost:11434/v1; Ollama model qwen2.5:0.5b. Containerized backend would instead need http://ollama:11434/v1. Cloudflare tunnels only frontend; Ollama remains local.
+The code:
+AsyncOpenAI(api_key=s.local_llm_api_key or "not-needed",
+            base_url=s.local_llm_base_url, timeout=s.llm_timeout_seconds)
+client.chat.completions.create(model=model or default_model,
+    messages=..., temperature=..., max_tokens=...)  # no stream=True
+What is happening: Ollama /v1, TGI /v1. local_llm_model, llm_model. API key placeholder "not-needed" is not a credential. .choices[0], message.content or "", .strip(), model resp.model or requested, usage. Empty choices would error, wrapped LLMProviderError. No automatic retry, no model pull, no check whether model exists in generate, no request sanitization beyond upstream. Failure message includes base_url; no explicit API-key value leak. docker-compose ollama profile, persistent ollama-data, localhost-only, model pull is manual docker compose exec ollama ollama pull qwen2.5:0.5b. docker-compose applies profiles=["llm"]. 
+Evidence: Observed. Prior runtime check listed model + tested real completion + full GraphRAG.
+Byte 35: OpenAI provider
+Builds on: Byte 33  
+Connected to: OpenAIProvider, OPENAI_*, LLM_PROVIDER=openai, /api/v1/status  
+File / Location: backend/app/providers/llm/openai_provider.py
+In plain terms: OpenAIProvider implements same async interface against OpenAI-compatible Chat Completions using OPENAI_API_KEY; no key hard-coded.
+Why it exists: Optional hosted provider alternative to local inference.
+How it fits into the project: get_llm_provider("openai"); model OPENAI_MODEL, base OPENAI_BASE_URL. LLM model passed perhaps llm_model? GraphRAGPipeline passes model=None, provider uses OPENAI_MODEL, not LLM_MODEL. openai_model falls back llm_model. 
+The code:
+client = AsyncOpenAI(api_key=..., base_url=s.openai_base_url,
+                     timeout=s.llm_timeout_seconds)
+resp = await client.chat.completions.create(..., max_tokens=...)
+What is happening: _client rejects missing OPENAI_API_KEY. Request/temperature/max tokens; non-streaming; errors wrapped; _safe replaces actual key in upstream error. provider="openai". /status for OpenAI checks only credentials_present, says no live completion checked; llm_reachable=credentials_present, llm_status=connected, even if actual OpenAI would reject key. No live OpenAI test. .env.example OPENAI_API_KEY=. 
+Evidence: Observed. No claim key validity or provider live connectivity. 
+Byte 36: Evidence prompt + grounding instructions
+Builds on: Byte 11, Byte 33  
+Connected to: SYSTEM_PROMPT, EVIDENCE_TEMPLATE, build_evidence_prompt, GraphRAGPipeline, evidence_chunks, citations  
+File / Location: backend/app/services/llm_service.py, backend/rag_pipeline.py
+In plain terms: LLM receives original question + numbered real evidence + article/chunk IDs + scores; instructions require evidence-only, no fabrication, evidence vs inference, insufficient, verified citations.
+Why it exists: Grounded scientific answers + traceability + no invented sources.
+How it fits into the project: evidence_chunks=chunks[:max(1,top_k)]; prompt → provider.generate; output → citation sanitizer.
+The code:
+Use ONLY retrieved evidence. Do NOT fabricate. Distinguish EVIDENCE from INFERENCE.
+If insufficient say so. Cite [article_id::chunk_id]. No overstatement.
+[1] article_id=... chunk_id=... (score=... vector=... graph=...)
+    chunk text...
+What is happening: Empty retrieval would call build_evidence_prompt(...,[]), but GraphRAGPipeline short-circuits no evidence + doesn't call LLM. Context is count-bounded to top_k, not token-bounded; chunk length itself isn't truncated in prompt. article_title, pub_date, etc. aren't injected into evidence; only article_id, chunk_id, scores + text. Full retrieved source list returned separately. Instruction compliance depends on LLM; explicit citation integrity checked; scientific claims not independently re-verified. Question .strip(). temperature=0 + model=None. 
+Evidence: Observed + tested prompt content.
+Byte 37: Citation sanitization details
+Builds on: Byte 12, Byte 36  
+Connected to: sanitize_citations, CITATION_BRACKET_RE, extract_citations, unit test_citation_pipeline, test_llm_provider  
+File / Location: backend/app/services/llm_service.py, backend/rag_pipeline.py
+In plain terms: Bracketed article_id::chunk_id, [chunk_id], [1], [1..N], unsupported numeric + explicit article::chunk references are checked against actual evidence.
+Why it exists: Prevent hallucinated source identifiers from looking like verified citations.
+How it fits into the project: answer_text=sanitize_citations(resp.text...); citations=extract_citations(answer_text...). Frontend only displays returned verified citations. 
+The code:
+valid_keys = {f"{c.article_id}::{c.chunk_id}" ...}
+# [A1::c1] kept iff A1::c1 in valid_keys
+# [c1] -> [A1::c1] iff c1 in evidence
+# [1] -> [A1::c1] iff 1 <= n <= len(chunks)
+# [FAKE::nope] removed; [999] removed
+What is happening: Valid numeric [n] uses current chunks order + first evidence. Chunk shorthand maps to full. Valid article::chunk. Unsupported any [x::y]. Ordinary brackets [note], [1x], [1,2], bare article::chunk, or unsupported prose citations are not all removed. [1] numeric check runs after bracket check; valid [1] not in valid keys iff no ::, then numeric maps. Out-of-range numeric removed. [999]. [FAKE::nope]. [A1::c1]. punctuation. Hallucinated [1] is remapped if in range because [1] refers numbered supplied evidence. extract_citations also checks c.chunk_id in answer. No check that generated citation's article_id remains in source_article_ids separately; key check handles. sanitize_citations doesn't verify Neo4j after output; it verifies only current evidence. 
+Evidence: Observed + tested.
+Byte 38: GraphRAGPipeline
+Builds on: Bytes 29, 30, 31, 32, 36, 37  
+Connected to: RetrievalService, QueryDecompositionService, GraphRerankingService, LLMProvider, GenerationResponse, API /generation/answer, evaluation, scripts/manual_comparison, E2E  
+File / Location: backend/rag_pipeline.py
+In plain terms: High-level retrieve, async answer; optional decomposition + GDS rerank; short-circuit no evidence; error; attach actual retrieval + verified output.
+Why it exists: Single reusable GraphRAG facade for API, scripts, tests.
+How it fits into the project: API generation_answer; evaluation pipe; manual comparison; direct developers. 
+The code:
+pipe = GraphRAGPipeline(repo=None, provider=None)
+pipe.retrieve(query, top_k=5, expand_graph=True)
+await pipe.answer(question, top_k=5, expand_graph=True,
+                  decompose=False, graph_rerank=False)
+What is happening: GraphRAGPipeline.__init__ creates Neo4jRepository, RetrievalService, provider, QueryDecompositionService. Retrieval **kwargs. answer strips question; blank checking at API layer, but direct GraphRAGPipeline.answer("") reaches retrieval query.strip() check ValueError; blank RetrievalService.retrieve. retrieval_view. Simple decomposition r. Complex responses, original last. expansion_status. evidence. No evidence returns explicit Insufficient evidence, insufficient=true, retrieval cleared output lists but retrieval_view retains initial_vector_results, graph_expanded_results, final then update clears only final/chunk/source; actual no evidence initial/final originally empty. LLM error LLMProviderError. _detect_insufficient. Output source_article_ids, chunk_ids, evidence_count. retrieval output final=chunks, not evidence_chunks, which can exceed actual evidence; evaluation uses separately called retrieval, not this. retrieval_view.query, etc. Module retrieve creates service, runs, repo.close; GraphRAGPipeline callers must close repo. Route closes. retrieve calls GraphRAGPipeline? No module retrieve re-exported RetrievalService.retrieve. 
+Evidence: Observed + tested + real Ollama E2E.
+Byte 39: FastAPI health + status
+Builds on: Byte 5, Byte 7  
+Connected to: AppShell, useStatusStore, DashboardView, Cloudflare checks  
+File / Location: backend/app/api/routes/health.py, backend/app/api/routes/status.py
+In plain terms: /api/v1/health is liveness; /api/v1/status independently checks API, Neo4j, embedding, LLM, returns connected/degraded/offline, no secrets.
+Why it exists: Operators/frontend can distinguish backend process vs degraded services.
+How it fits into the project: AppShell polls every 15 sec + on mount; Dashboard uses status. Cloudflare tests health + status. 
+The code:
+GET /health -> status, app, env
+GET /status -> overall_status, api, neo4j, embedding, llm,
+               backwards-compatible status fields...
+What is happening: _neo4j_reachable off thread. Embedding reachable=true even if loaded=false; only loaded + status=degraded reflect model. overall_status is only connected/degraded, never offline, for backend responding; frontend offline if request/health/status fails. Neo4j uri, database returned; not password. Local LLM _local_llm_status tries Ollama /api/tags then /v1/models, timeouts ~1/2.5 sec. Ollama model_available name match n==model or base name match; else degraded. TGI model_available n==model or model in n, None not degraded! Ollama model_available=None won't happen. llm_reachable. llm_status. Local LLM error detail exception class not raw error. embedding_model, dimension, provider, model, chunking, threshold. app_name. /health doesn't check Neo4j. No auth. AppShell connectionState, not full per-service Offline in nav but tooltip + Dashboard. 
+Evidence: Observed + tested.
+Byte 40: API ingestion + dataset + graph ingest
+Builds on: Bytes 14, 16, 25, 26  
+Connected to: DatasetPrepareRequest, GraphIngestRequest, GraphService, scripts/build_graph, safety  
+File / Location: backend/app/api/routes/ingestion.py, backend/app/api/routes/graph.py
+In plain terms: API /datasets/prepare; /graph/ingest schema setup + stats; full graph construction remains CLI build_graph.
+Why it exists: HTTP convenience + reproducible offline heavy pipeline.
+How it fits into the project: Dataset API writes processed files; chunking API writes chunks; graph API doesn't ingest generated chunks. 
+The code:
+POST /api/v1/datasets/prepare {sample_size,seed}
+POST /api/v1/graph/ingest    {chunks_name,batch_size,reset,skip_similarity}
+What is happening: /datasets/prepare runs DatasetService.prepare, returns counts + audit; no chunking. Runs synchronously in async route; no job ID. /graph/ingest verify_connectivity, optional clear_graph if reset, init_schema, returns schema_ready, chunks_name, hint, stats. It ignores batch_size, skip_similarity, chunks_name for actual ingestion; no embeddings/chunks inserted. It returns "Neo4j unreachable" status error, doesn't raise 503. /graph/ingest reset=true is destructive if reached; API schema doesn't itself require confirmation. /datasets/prepare can rewrite processed outputs but not Neo4j. Recommended heavy operation scripts/build_graph.py. Full repo docs with JobResponse aren't evidence of queues.
+Evidence: Observed.
+Byte 41: API chunking + chunk inspection
+Builds on: Byte 22  
+Connected to: ChunkingRunRequest, ChunkListResponse, ChunkSummary, DatasetView, scripts/chunker  
+File / Location: backend/app/api/routes/chunking.py, frontend/src/views/DatasetView.vue
+In plain terms: POST /chunking/run, GET /chunks; frontend /dataset inspects real generated JSONL per strategy.
+Why it exists: Trigger chunking + inspect actual chunks without reading disk.
+How it fits into the project: Dataset page uses GET /chunks?strategy&limit=30, filters locally loaded 30 items. 
+The code:
+@router.post("/chunking/run")
+async def chunking_run(req): ...
+@router.get("/chunks", response_model=ChunkListResponse)
+async def list_chunks(strategy, article_id, limit=50, offset=0): ...
+What is happening: UI always requests limit=30, activeStrategy, total + items. query filtering in Vue applies only to returned page; backend query isn't used. strategies UI list unused; datasetArtifacts unused. setStrategy. Local filter checks text + chunk_id but not article id. Empty, loading, error. Real no fabrication. CLI and API both semantic, sentence, fixed_token. 
+Evidence: Observed.
+Byte 42: Graph API + accurate subgraph
+Builds on: Byte 14, Byte 26  
+Connected to: KnowledgeGraphView, KnowledgeGraph, graphSubgraph, searchChunks, _subgraph_for_chunk, _sample_chunk_id  
+File / Location: backend/app/api/routes/graph.py, frontend/src/views/KnowledgeGraphView.vue, frontend/src/components/graph/KnowledgeGraph.vue
+In plain terms: GET /graph/stats, /graph/subgraph, /graph/chunks; return bounded real nodes/edges; sample + search + explore when no chunk ID.
+Why it exists: Initial useful graph + discover valid IDs + inspect relationship/source without rendering entire DB.
+How it fits into the project: KnowledgeGraphView onMounted searchChunks + explore(true), search suggestions, Explore, Show sample; Cytoscape render.
+The code:
+GET /api/v1/graph/subgraph?chunk_id=...&limit=50
+GET /api/v1/graph/chunks?query=...&limit=20
+What is happening: _sample_chunk_id picks highest MENTIONS degree Chunk ORDER BY degree DESC,chunk_id, then any Chunk, else None. _subgraph_for_chunk returns Chunk not found, no fabricated. Adds Article-HAS_CHUNK, Chunk-MENTIONS-Entity, shared-entity (other)-[:MENTIONS]->(Entity), plus other chunk in shared case. Shared-entity expansion edge (Chunk)-[:MENTIONS]->(Entity)<-[:MENTIONS]-(other) means other-MENTIONS-Entity, added other→Entity, correct. Shared-entity does not claim SEMANTIC_SIMILAR. SEMANTIC_SIMILAR queried separately undirected (c)-[r]-(other), score. Accurate edges id, source, target, label, extras. Nodes Article, Chunk, Entity. Bounds: entity limit, shared limit, similar max(3,limit//3), shared loop len(edges)>=limit*3. No output truncation now. Search scans chunk_id, text, article_id, article title CONTAINS, ORDER BY chunk_id, limit, optional article matching. /graph/chunks sample if query blank. /graph/subgraph chunk_id optional max500; limit. Backward subgraph summary retained + nodes/edges. article_title, pub_date if Neo4j properties. Chunk has_embedding. SEMANTIC_SIMILAR may not appear in sample if selected chunk has none. Shared + similar edges can introduce chunks already in nodes; add_node no duplicate. 
+Evidence: Observed + tested no dangling + actual rendered canvas in prior verification.
+Byte 43: Retrieval + generation API + query decomposition API
+Builds on: Bytes 11, 12, 38  
+Connected to: Vue apiClient, FastAPI schemas, error handlers  
+File / Location: backend/app/api/routes/retrieval.py, backend/app/api/routes/generation.py, backend/app/schemas/requests.py, docs/API.md
+In plain terms: Validated REST endpoints call retrieval/pipeline/decomposition and return Pydantic contracts.
+Why it exists: Clean browser/API integration + input safety + consistent output.
+How it fits into the project: Ask uses /generation/answer; KG uses /graph/*; external clients can call /retrieval/query, /query/decompose. 
+The code:
+POST /api/v1/retrieval/query
+{"query":"...","top_k":5,"expand_graph":true,"alpha":null,"beta":null}
+
+POST /api/v1/generation/answer
+{"question":"...","top_k":5,"expand_graph":true,
+ "decompose":false,"graph_rerank":false}
+
+POST /api/v1/query/decompose {"question":"...","force":null}
+What is happening: _not_blank. query/question min_length=1, max_length=8000, not blank. top_k=1..100. RetrievalQueryRequest, GenerationAnswerRequest, QueryDecomposeRequest. RetrievalService route closes repo. GraphRAGPipeline route closes repo. API retrieval error ValueError unknown → 500 unless converted; invalid ValueError inside service isn't translated to ValidationError domain. FastAPI schema only catches pre-route. alpha/beta aren't individually constrained [0,1], only combined sum in service. EvaluationRunRequest. GraphIngestRequest. ChunkingRunRequest. docs/API.md. 
+Evidence: Observed + tested + real Cloudflare frontend test in prior milestone. 
+Byte 44: Evaluation metric functions
+Builds on: Byte 17  
+Connected to: scripts/evaluate, EvaluationView, QuestionScore, tests  
+File / Location: backend/app/services/evaluation_service.py, backend/tests/unit/test_evaluation_metrics.py
+In plain terms: Exact Recall@k, RR, MRR, ROUGE-L, BERTScore + macro aggregation.
+Why it exists: Quantitative retrieval + answer quality against real references; no invented improvement.
+How it fits into the project: evaluate.py per question; aggregate; EvaluationView. 
+The code:
+Recall@k = |Retrieved_k ∩ Gold| / |Gold|
+RR       = 1 / rank_of_first_relevant; 0 if none
+MRR      = (1/N) Σ RR_i
+Recall@5 ; Recall@10 ; ROUGE-L F1 ; BERTScore F1
+What is happening: recall_at_k, recall_at_5, recall_at_10, reciprocal_rank, mrr, rouge_l, bert_score_batch. rouge_scorer.RougeScorer(["rougeL"],use_stemmer=True).score(reference,prediction). BERTScore _score(predictions,references,model_type=None,verbose=False,lang="en"), returns F1. Recall set, first k, empty gold→0. mrr. aggregate macro Recall@5/10, MRR, ROUGE-L, BERTScore. BERTScore average uses s.bert_score or 0.0, but includes zeros when any score nonnull; score 0 treated as 0 anyway. BERTScore=None if none. n=0 returns {"n":0} no metric keys. QuestionScore. BERTScore failed in evaluate prints + leaves None; aggregate BERTScore if other scores not relevant. ROUGE-L always per question. Reference answer empty scored honestly as computed, no skipping. mrr N counts all scores. retrieval_lists + gold_lists. Actual tests include real BERTScore. 
+Evidence: Observed + tested + runtime verified. 
+Byte 45: Full evaluation orchestration + artifacts
+Builds on: Byte 44, Byte 38  
+Connected to: scripts/evaluate, matching_pubmedqa, Neo4j gold, EvaluationView, backend/notebooks, docs/FINAL_REPORT  
+File / Location: backend/scripts/evaluate.py, backend/app/api/routes/evaluation.py
+In plain terms: Run matching questions, retrieve top-10 + generate, score, save per-question + aggregate + configuration + limitations; read saved JSON artifacts.
+Why it exists: Reproducible quantitative reporting without fabricated metrics.
+How it fits into the project: scripts/prepare_dataset → matching → build_graph → scripts/evaluate. API /evaluation/run returns in-memory; API /evaluation/results reads files. 
+The code:
+python scripts/evaluate.py \
+  --matching data/processed/matching_pubmedqa.jsonl \
+  --limit 200 --out data/evaluation/evaluation_report.json
+python scripts/evaluate.py --baseline fixed_token
+python scripts/evaluate.py --baseline-disable-expand
+python scripts/evaluate.py --skip-bertscore
+What is happening: matching=read_jsonl. if args.limit, not if args.limit is not None, so --limit 0 means no limit. question_id, gold_article_id, reference_answer, gold_chunk_ids, retrieved. retrieval=pipe.retrieve(top_k=10...), gen=await pipe.answer(top_k=10...). Retrieval called separately + answer retrieves again; gen.retrieval isn't reused. expand_graph=not baseline_disable_expand and not baseline. retrieved_ids=retrieval.chunk_ids; retrieved_ids output final. gold_chunks_for_article. chunk_filter="::fixed_token::" only when baseline=="fixed_token". evaluation_config model + provider + embedding + LLM + dataset + n_questions_actual, sample_target, top10, alpha/beta, chunking, seed, baseline, threshold. Dataset version/source details recorded in dataset_config, not necessarily eval report dataset_version. report gold_mapping, aggregate, per_question, limitations. repo.close. main writes JSON. run_eval itself doesn't write evaluation_report.json; scripts.evaluate.main does. API /evaluation/run does not persist result; API /evaluation/results won't see it unless separate CLI generated. /evaluation/results scans EVAL_OUTPUT_DIR/*.json, phase3_manual_comparison, evaluation, etc; malformed JSON artifact value None. EvaluationView. 
+Optional baseline: fixed_token; same questions + references + consistent conditions; requires fixed-token chunks inserted into currently queried graph + gold filter matching ::fixed_token::. chunk_prefix_filter applies only when gold_chunk_ids empty. Baseline output evaluation_report.json if user --out, but doesn't compare automatically; no improvement percentages. baseline_disable_expand. EvaluationRunRequest. retrieval expansion disabled when baseline; chunking_strategy in evaluation_config records global current chunking, not necessarily baseline actual graph. Original project reports optional baseline not fabricated. 
+Evidence: Observed + tested.
+Byte 46: Phase-3 manual comparison
+Builds on: Byte 38  
+Connected to: scripts/manual_comparison, EvaluationView, PubMedQA, artifacts  
+File / Location: backend/scripts/manual_comparison.py, backend/data/evaluation/phase3_manual_comparison.*, frontend/src/views/EvaluationView.vue
+In plain terms: First ten PubMedQA questions; run expand off/on; record retrieved IDs, answers, references, honest relevance/observations.
+Why it exists: Qualitative inspection of whether graph expansion changes evidence + answer.
+How it fits into the project: Phase-3 deliverable + Evaluation page Phase-3 table.
+The code:
+r_off = pipe.retrieve(q, top_k=5, expand_graph=False)
+a_off = await pipe.answer(q, top_k=5, expand_graph=False)
+r_on  = pipe.retrieve(q, top_k=5, expand_graph=True)
+a_on  = await pipe.answer(q, top_k=5, expand_graph=True)
+What is happening: Required table fields question_id, question, retrieved chunk ids off/on, generated answers off/on, reference_answer, evidence relevance off/on, graph_expansion_status_on, observations. evidence_relevance only says number retrieved/no evidence; not scientific relevance scoring. _observe extra chunks + length + same IDs. Retrieved chunk IDs + generated answer cells in markdown truncate at 240; full .json. It says first N PubMedQA, not restricted to matching; no reference gold chunk check. Four retrievals + two LLM calls per question. Output phase3_manual_comparison. No fake results. question_id=pubid. question, final_decision, context. Frontend only QID + question + counts. 
+Evidence: Observed + tested + generated real artifact in prior run. 
+Byte 47: Embedding visualization + chunk artifacts
+Builds on: Byte 21, Byte 23  
+Connected to: scripts/visualize_chunks, VisualizationService, plot_embeddings, project_2d, generated PNG  
+File / Location: backend/app/services/visualization_service.py, backend/scripts/visualize_chunks.py, backend/data/chunks
+In plain terms: Real chunk/sentence embeddings can be projected 2D with UMAP or t-SNE, cluster-colored + strategy-compared; save PNG.
+Why it exists: Inspect semantic structure + chunking quality + noise/cluster grouping.
+How it fits into the project: scripts/chunker output → scripts/visualize_chunks; generated artifacts, not rendered in Vue. 
+The code:
+project_2d(emb, method="umap" or "tsne", seed=42)
+plot_embeddings(emb, labels, title, out_path, max_points=...)
+What is happening: all-MiniLM, UMAP n_components=2, random_state seed, n_neighbors, n_components; UMAP failure → t-SNE. TSNE(perplexity=max(1,min(30,n-1)),init="pca"). n=1. n=0 would fail in _semantic but plot_embeddings empty would likely fail. matplotlib Agg. tab20. Labels cluster. Sampling RandomState. embedding_projection.png, strategy_comparison.png. scripts/visualize_chunks re-embeds stored chunks, labels cluster or noise None converted "None". Strategy comparison sample max6000 across all + per plot_embeddings. Source checks semantic.provenance. Plotly, networkx dependencies exist but this pipeline uses matplotlib + UMAP. Original screenshots/assets aren't used for embedding projection. 
+Evidence: Observed + tests + generated real plots in prior run. 
+Byte 48: Vue entry + app shell + router
+Builds on: Byte 4  
+Connected to: App, main, AppShell, router, Pinia, Reveal, ThemeToggle, ThemeStore, StatusStore  
+File / Location: frontend/src/main.ts, frontend/src/App.vue, frontend/src/components/layout/AppShell.vue, frontend/src/router/index.ts
+In plain terms: main.ts creates Vue + Pinia + Router; AppShell provides persistent nav/status/theme + router-view + transitions + footer.
+Why it exists: Consistent scientific product layout + independently testable pages + smooth navigation.
+How it fits into the project: All routes nested under shell. 
+The code:
+/           LandingView
+/dashboard  DashboardView
+/ask        QueryView
+/graph      KnowledgeGraphView
+/pipeline   PipelineView
+/evaluation EvaluationView
+/dataset    DatasetView
+/:pathMatch(.*)* NotFoundView
+What is happening: createWebHistory, lazy route components, scrollBehavior top. Nav seven routes incl Overview. route.name. RouterLink. isActive. Connection checking/connected/degraded/offline; color + tooltip per service; theme. Poll status 15 sec + graph stats on mount; clear interval on unmount. loadGraphStats only on app mount, not re-polled. Route transition page opacity .18, mode="out-in". Mobile <details>. No route-level auth guards. No separate layouts directory. 
+Evidence: Observed + tested.
+Byte 49: Frontend API service + error normalization + types
+Builds on: Byte 43  
+Connected to: all views, backend schemas, apiErrorMessage, types/index, GraphNode, GraphEdge, RetrievedChunk, GenerationResponse  
+File / Location: frontend/src/services/api.ts, frontend/src/services/errors.ts, frontend/src/types/index.ts, frontend/index.html, frontend/vite.config.ts
+In plain terms: One Axios /api/v1, 120s timeout; relative calls; no auth; backend-safe error mapping; contracts mirror FastAPI.
+Why it exists: Keep browser independent of backend base location + consistent UX + no leaked raw errors + type safety.
+How it fits into the project: Views don't instantiate Axios; apiClient. Vite proxy /api → VITE_API_TARGET || http://localhost:8010, changeOrigin. changeOrigin, not secure:false, etc. 
+The code:
+const api = axios.create({baseURL:'/api/v1', timeout:120000})
+api.post('/generation/answer', body)
+What is happening: health, status, graphStats, graphSubgraph, searchChunks, chunks, retrievalQuery, answer, decompose, evaluationResults. retrievalQuery. query. No Content-Type manually because Axios JSON. No Authorization. No auth token/session. No localhost API URL in browser-side code. apiErrorMessage handles network, error.code/message, detail, HTTP 401 diagnostic, 422, 502, 503, truncation. Actual backend envelope + FastAPI detail. 401 diagnostic says GraphRAG no token; points to VITE_API_TARGET/wrong service; doesn't print secrets. Production /api same origin. No streaming. RetrievalResponse, GenerationResponse, graph types. EvalAggregate. GraphEdge in KnowledgeGraph has no [key], but Cytoscape payload extras accepted at runtime; emit type Record. GraphNode. VITE_* no secrets. 
+Evidence: Observed + tested.
+Byte 50: Frontend status + theme state
+Builds on: Byte 39, Byte 49  
+Connected to: AppShell, DashboardView, useStatusStore, useThemeStore, ThemeToggle, localStorage  
+File / Location: frontend/src/stores/status.ts, frontend/src/stores/theme.ts, frontend/src/components/layout/ThemeToggle.vue
+In plain terms: Pinia tracks connection, backend + graph + query history + errors; separate store toggles persisted light/dark.
+Why it exists: Shared header/dashboard state + persistent user preference + no prop drilling.
+How it fits into the project: AppShell status poll; Dashboard reads; Ask pushRecentQuery. Theme init + toggle. 
+The code:
+connectionState: 'checking'|'connected'|'degraded'|'offline'
+recentQueries // in-memory, deduped, max 8
+document.documentElement.dataset.theme = theme
+localStorage.getItem/setItem("graphrag-theme", ...)
+What is happening: loadStatus first health then status. backendOnline. connectionState uses Neo4j + embedding + LLM + overall_status, but not separately checks next.api.reachable. status + error. loadGraphStats. No persistent recent queries; session only; no sensitive query filtering. No query history backend. apply. watch. graphrag-theme. theme-color HTML fixed light though CSS dark. No prefers-color-scheme automatic; saved/light default. 
+Evidence: Observed. 
+Byte 51: Landing + pipeline storytelling + illustrative demo
+Builds on: Byte 48  
+Connected to: Reveal, ScientificGraphDemo, PipelineSteps, RouterLink, design tokens  
+File / Location: frontend/src/views/LandingView.vue, frontend/src/components/visualization/*, frontend/src/styles/*, frontend/public/fonts, frontend/public/favicon.svg
+In plain terms: Polished scientific overview, animated knowledge-graph demo, eight pipeline steps, feature grid, CTA; no sales content; visual + motion without fabricated backend data.
+Why it exists: Professional scientific product + progressive explanation + first impression. 
+How it fits into the project: /; links /ask, /pipeline, /graph. 
+The code:
+Evidence you can trace, answers you can trust.
+GraphRAG for Scientific Literature
+[Ask] [Pipeline] [Graph]
+ScientificGraphDemo  // illustrative, NOT production data
+PipelineSteps        // 8 actual implemented stages
+What is happening: ScientificGraphDemo canvas has 3 article + 4 chunk + 10 entity illustrative labels p53/TP53/cancer etc; random movement/pulses; explicitly illustrative, NOT production data; labels header says live · illustrative. Its article/chunk/entity output isn't from Neo4j. PipelineSteps lists semantic chunking, embeddings, SciSpacy, Neo4j, retrieval, centrality, decomposition, grounded answer; conditional stages shown in overview without per-request status. Feature claims match implemented optional features. Reveal, stagger. No sales forms/pricing/CRM. Aspekta + DM Mono, favicon. 
+Evidence: Observed. Previously verified no claim pixel-perfect reference. 
+Byte 52: Reusable motion + layout components
+Builds on: Byte 51  
+Connected to: Reveal, AnimatedCounter, PipelineSteps, ThemeToggle, ScientificGraphDemo, KnowledgeGraph, main.css  
+File / Location: frontend/src/components/common/*, frontend/src/components/layout/*, frontend/src/components/visualization/*, frontend/src/styles/main.css, frontend/src/styles/tokens.css
+In plain terms: motion-v scroll reveal + CSS transitions + animated counters + pulses; reduced-motion; consistent cards/buttons/panels + light/dark tokens.
+Why it exists: Smooth restrained premium interaction + accessible + performance. 
+The code:
+Reveal: opacity + y 14→0, .45s, once, ease [.22,1,.36,1], delay
+AnimatedCounter: requestAnimationFrame, cubic ease-out, cancel + watch
+ScientificGraphDemo: cancelAnimationFrame + resize cleanup
+page route + .btn + .card + skeleton
+@media(prefers-reduced-motion:reduce)
+What is happening: Reveal checks reduced motion at component setup. ScientificGraphDemo reduced matchMedia. AnimatedCounter. Reveal uses motion.div, no AnimatePresence; motion-v loaded for Reveal only. Buttons transform translateY(-1px), box-shadow; disabled. Skeleton infinite only while loading. Backdrop blur in sticky header exists but wasn't claimed absent. Body background/color .3s. @font-face, DM Mono. prefers-reduced-motion. Tailwind darkMode [data-theme=dark]. No layout animation claimed; actual renderInner re-layouts full bounded Cytoscape on node/edge changes; ResizeObserver fit. 
+Evidence: Observed + tested reduced test setup. 
+Byte 53: Ask page — scientific research assistant
+Builds on: Bytes 11, 12, 30, 31, 32, 43, 49, 52  
+Connected to: QueryView, KnowledgeGraph, RetrievalResponse, GenerationResponse, Citation, errors, StatusStore  
+File / Location: frontend/src/views/QueryView.vue, frontend/src/views/QueryView.test.ts
+In plain terms: Clean composer + optional controls + suggestions + answer + evidence + graph + retry; one async request; robust loading/error/empty/validation.
+Why it exists: Simple scientific workflow; don't overwhelm user with permanent advanced controls or fabricated output.
+How it fits into the project: /ask, apiClient.answer, retrieval, answer, buildGraphFromChunks. 
+The code:
+Ask Scientific Literature
+Explore scientific evidence, discover relationships, and generate
+source-grounded answers from the research knowledge graph.
+
+question, top_k=5, expand_graph=true, decompose=false, graph_rerank=false
+What is happening: Title + supporting. #q; placeholder; @keydown.enter.exact.prevent="submit", Shift+Enter newline; form @submit.prevent; disabled loading || !question.trim; aria-busy; aria-describedby. Validation blank, 8000, topK1–50. loading duplicate guard. phase. answer + retrieval. examples. Advanced options: details, Top K, Graph expansion, Query decomposition, Centrality reranking; no hidden removed controls. Answer whitespace-pre-wrap, insufficient, verified citations, source, article, chunk, S/V/G, d, source + title/date, subqueries. Citations inside answer are plain text, but separate verified citation buttons select graph chunk; no external article URL. retrieval evidence list. KnowledgeGraph. Errors Retry. Ask another. resetForAnother. Preserve question after submission; resetForAnother clears it. status. 
+Evidence: Observed + 7 tests. 
+Byte 54: KnowledgeGraphView
+Builds on: Byte 42, Byte 49, Byte 52  
+Connected to: apiClient.searchChunks, apiClient.graphSubgraph, KnowledgeGraph, inspector, real Chunk IDs  
+File / Location: frontend/src/views/KnowledgeGraphView.vue
+In plain terms: Auto-load real sample; search real chunk IDs; explore; inspector; error/loading/empty; responsive.
+Why it exists: Discover + explore actual graph without knowing IDs.
+How it fits into the project: /graph, backend /graph/chunks + /graph/subgraph. 
+The code:
+await searchChunks(); await explore(true)
+// explore sends params.chunk_id=chunkId || ''
+// on response nodes/edges replace current graph; chunk_id updated
+What is happening: chunkId, chunkSearch, suggestions, selected, selectedData, selectedEdge, selectedEdgeData. loadSample, explore. searchChunks, selectChunk. msg. inspectorEntries. highlighted. graphMessage. Show sample, Explore, Retry. Node selection clears edge; edge clears node. Suggestions chunk_id, article_id, preview, article_title. id, label, type. No SEMANTIC_SIMILAR fabrication. No node expansion API call on node selection; expandedChunks isn't passed in KnowledgeGraphView, though component supports it. graphMessage no matching. 
+Evidence: Observed + real Chrome + tested. 
+Byte 55: KnowledgeGraph Cytoscape component
+Builds on: Byte 54  
+Connected to: cytoscape, cytoscape-dagre, GraphNode, GraphEdge, QueryView, KnowledgeGraphView  
+File / Location: frontend/src/components/graph/KnowledgeGraph.vue, frontend/src/components/graph/KnowledgeGraph.test.ts, frontend/src/types/cytoscape-dagre.d.ts
+In plain terms: Cytoscape renders bounded real nodes/edges, dagre layout, pan/zoom, selection/hover, highlighting, safe rendering + resizing + teardown.
+Why it exists: Professional interactive scientific graph + performance + accurate relationships.
+How it fits into the project: Reusable by Ask + KnowledgeGraph; receives Vue props + emits events. 
+The code:
+elements = nodes + edges
+layout = {name:'dagre', rankDir:'LR', nodeSep:28, rankSep:70}
+instance.on('tap','node' | 'edge' | background,...)
+What is happening: renderVersion, destroy before re-render; render(); renderInner; nextTick; layout + fit requestAnimationFrame. render triggered watch nodes/edges deep. applyHighlights triggered separately + inside render. ResizeObserver. onUnmounted. render failures logged console.warn, not emitted to caller. renderedPosition. zoomIn/out, fit, resetLayout. zoomIn etc. hover. selected edge.selected. highlightedChunks, highlightedEntities, expandedChunks, selectedId. Node styles Article, Chunk, Entity. Edge MENTIONS, HAS_CHUNK, SEMANTIC_SIMILAR, expansion. SEMANTIC_SIMILAR undirected DB but rendered directed c→other. dagre. minZoom/maxZoom. Legend. Empty. Real rendered pixels checked. 
+Evidence: Observed + tests + real Chrome. 
+Byte 56: GraphModel + actual Ask subgraph construction
+Builds on: Byte 53, Byte 55  
+Connected to: RetrievedChunk, buildGraphFromChunks, entitiesByChunk, QueryView, KnowledgeGraphView  
+File / Location: frontend/src/services/graphModel.ts, frontend/src/views/QueryView.vue
+In plain terms: Convert retrieved chunks into article + chunk + optional entity + edges; separate richer DB subgraph used by KG explorer.
+Why it exists: Reuse rendering + bound initial Ask graph. 
+The code:
+const list=chunks.slice(0, opts.maxChunks ?? 24)
+// Article-HAS_CHUNK-Chunk + optional Chunk-MENTIONS-Entity
+What is happening: buildGraphFromChunks. short. edgeIds. QueryView calls only buildGraphFromChunks(retrieval.final_ranked_chunks), no entitiesByChunk, so actual Ask rendering includes Article, Chunk, HAS_CHUNK, not entity MENTIONS. initial_vector_results + graph_expanded_results IDs only affect highlighting, not adding those nodes if not in final. highlightedChunks initial; expandedChunks. KG explorer receives backend actual entity/edge graph. No SEMANTIC_SIMILAR in Ask builder. 
+Evidence: Observed. 
+Byte 57: Dashboard
+Builds on: Byte 39, Byte 50  
+Connected to: GraphService.stats, GraphService.validate_embeddings, GraphService.vector_index_status, AnimatedCounter, Reveal  
+File / Location: frontend/src/views/DashboardView.vue, backend/app/api/routes/graph.py
+In plain terms: Real article/chunk/entity/relationship counts + embedding checks + service status + session recent queries; honest unavailable. 
+Why it exists: Operator overview without placeholder metrics. 
+How it fits into the project: /dashboard. 
+The code:
+Articles Chunks Entities MENTIONS SEMANTIC_SIMILAR HAS_CHUNK
+Embedding dimension; Chunks with bad / missing embedding
+Backend API Neo4j Embedding Ollama/LLM
+What is happening: stats loading, error, graphError. tiles. —. recentQueries. badEmb=0 would show green in stats view. badEmb=null shows —; color badEmb ? amber : green, so null/false/0 green unless outer stats only rendered when graph stats loaded; inside stats, graphStats.embeddings supplies number. embeddingDim. No fabricated. stats all real. Pipeline status. Connected vs degraded details. 
+Evidence: Observed. Original report has real DB counts; this audit didn't query current live DB counts, and source alone can't prove current Neo4j state. Repo test verification does not equal current graph counts in this run. 
+Byte 58: Pipeline view
+Builds on: Byte 30, Byte 32  
+Connected to: PipelineSteps, retrieval, LLM, frontend score display  
+File / Location: frontend/src/views/PipelineView.vue, frontend/src/components/visualization/PipelineSteps.vue
+In plain terms: Explain actual pipeline + formulas; not a live trace. 
+Why it exists: Help developers + users understand retrieval/centrality without exposing per-request internals. 
+How it fits into the project: /pipeline, links. 
+The code:
+Question → embedding → vector → depth2 → dedup → α/β → centrality → generation
+S=αV+βG; α=.7 β=.3; G=1/(1+d); max depth2
+S_final=λS+(1-λ)C; λ=.7; PageRank/Betweenness
+What is happening: PipelineSteps. No backend query on mount; no actual per-query pipeline status; optional stages shown in overview. centrality rerank and query decomposition are separately controlled on Ask. Conditional retrievalView doesn't affect this page. 
+Evidence: Observed. 
+Byte 59: Evaluation view
+Builds on: Byte 45  
+Connected to: GET /evaluation/results, evaluation_report.json, phase3_manual_comparison.json, EvalAggregate, QuestionScore, EvaluationView.test  
+File / Location: frontend/src/views/EvaluationView.vue, frontend/src/views/EvaluationView.test.ts
+In plain terms: Show real saved Recall@5/10, MRR, ROUGE-L, BERTScore, n, per-question, config, Phase-3; — + empty if no results. 
+Why it exists: Transparent quantitative reporting without hardcoded results. 
+How it fits into the project: /evaluation; scripts/evaluate. 
+The code:
+Recall@5 Recall@10 MRR ROUGE-L BERTScore
+n matching questions
+recall_at_5 recall_at_10 reciprocal_rank rouge_l bert_score
+What is happening: report. aggregate. perQuestion. config. phase3. metrics. toFixed. n. aggregation. BERTScore=null —. ROUGE-L. Loading /evaluation/results, no run button; POST /evaluation/run exists API but not invoked by Vue. EvaluationView doesn't run evaluation. No invented chart. Phase3 only shown if generated. 
+Evidence: Observed + tested. 
+Byte 60: Dataset + chunking view
+Builds on: Byte 22, Byte 41, Byte 47  
+Connected to: GET /chunks, chunking strategies, DatasetService, processed artifacts  
+File / Location: frontend/src/views/DatasetView.vue, backend/app/api/routes/chunking.py
+In plain terms: Choose fixed/sentence/semantic, inspect actual chunks, local filter, totals, real empty/error/loading. 
+Why it exists: Transparency + debugging + verify chunking output. 
+How it fits into the project: /dataset. 
+The code:
+activeStrategy='semantic'
+apiClient.chunks({strategy,limit:30})
+// query filter applies to currently returned 30
+What is happening: Fixed exactly 100/no overlap; sentence + semantic explanation; noise. setStrategy. total. Only 30 items per strategy, not complete chunk inspection across pages; offset API exists but UI doesn't use it. No generated projection preview. No matching QA audit display + no dataset processing trigger; text says source/5k/matching but doesn't retrieve dataset_audit. Page title Chunk inspection. No fake. 
+Evidence: Observed. 
+Byte 61: ScientificGraphDemo, not production retrieval
+Builds on: Byte 51, Byte 55  
+Connected to: Landing  
+File / Location: frontend/src/components/visualization/ScientificGraphDemo.vue
+In plain terms: A standalone canvas animation with illustrative nodes/edges, not Neo4j. 
+Why it exists: Visual storytelling + motion. 
+How it fits into the project: Landing hero only; real KG uses Cytoscape. 
+The code:
+nodes: article·1..3, chunk·01..04, p53/TP53/cancer/... 
+edges: article→chunk + chunk→entity
+traversal pulse; node glow; drift
+What is happening: Scientific concepts/names are decorative illustrations, not claims about user's actual articles. No apiClient. No source IDs. prefers-reduced-motion. Resize. No entire graph rendering. No centrality on this demo; Cytoscape exposes centrality fields on actual reranked retrieval only. 
+Evidence: Observed. 
+Byte 62: Backend tests
+Builds on: Bytes 1–60  
+Connected to: backend/tests, production services, FakeRepo/FakeProvider, real Neo4j/PubMedQA/Ollama checks  
+File / Location: backend/tests/unit, backend/tests/integration, backend/tests/e2e, backend/pytest.ini, backend/requirements.txt
+In plain terms: pytest, async, mocks + real integration + E2E. Current run: 76 passed. 
+Why it exists: Regression safety + verify contracts + external behavior + edge cases. 
+How it fits into the project: Unit + integration + E2E layered. 
+The code:
+cd backend && source .venv/bin/activate && pytest -q
+What is happening: asyncio_mode=auto, pythonpath=., tests in unit/integration/e2e, FutureWarning + DeprecationWarning ignored. 
+Chunking: exact 100/no overlap + tail + sentence + semantic + noise + order + JSONL + agglomerative + params. Citations: [A1::c1], hallucinated [FAKE::nope], [999], verified sources; no unsupported emitted. Dataset: normalization, matching, empty, metadata, parsing. Embedding: 384 + model + batch + CPU + empty. Entity. Retrieval: contract + top_k=5, hop1+hop2 + cycles + dup + disabled + failed + S, G, centrality. Graph: DDL + constraints + UNWIND + MERGE + strict .85 + dim + batched. LLM: factory + OpenAI key + local + messages + grounding + errors + citations. Query decomposition. Evaluation: Recall@5/10 + MRR + ROUGE-L + real BERTScore + aggregation + real matching + real retrieval + real graph sample + full chain. Health + auth absence + invalid + secret sanitization + router + error. test_phase4... creates + removes real test Chunk/Article; does not reingest. E2E uses real Ollama when available else StubProvider, prints nothing claiming real when stub; runtime check _ollama_available. In current verification it ran with real Ollama. Skips real-Neo4j if unavailable, explicitly reported, not passed silently. 
+Evidence: Observed actual 76 passed. 
+Byte 63: Frontend tests
+Builds on: Byte 62  
+Connected to: frontend/src/**/*.test.ts, test-setup, Vitest, @vue/test-utils, Pinia  
+File / Location: frontend/src, frontend/package.json, frontend/vite.config.ts, frontend/src/test-setup.ts
+In plain terms: npm run test, Vitest + jsdom. Current run: 5 files, 14 tests passed. 
+Why it exists: UI rendering/nav/submission/state/evidence/graph/eval + API error + empty + duplicate + retry. 
+How it fits into the project: Unit component + app tests; no Cypress/Playwright committed. 
+The code:
+cd frontend && npm run test
+What is happening: App.test, Reveal, KnowledgeGraph, Evaluation, Query. App test checks shell + landing + nav + /ask + failure. Query checks title + composer + suggestions + advanced + validation + payload + evidence + citations + source + graph + duplicate + error + retry + empty + suggestion. KnowledgeGraph. Evaluation. Mocks motion-v, Cytoscape, canvas, scrollTo, matchMedia; API mocked in component tests. Not real backend unit run. MatchMedia.reduced. setup. test-watch. 
+Evidence: Observed actual 14 passed. 
+Byte 64: Build/lint/type/quality + test reproducibility
+Builds on: Byte 62, Byte 63  
+Connected to: Ruff, mypy, ESLint, vue-tsc, Vite, Git, .gitignore, .env, secrets  
+File / Location: backend/ruff.toml, backend/mypy.ini, frontend/eslint.config.js, frontend/tsconfig.json, frontend/package.json, .gitignore, .python-version
+In plain terms: Current run: backend Ruff + mypy, frontend ESLint + vue-tsc, Vite build, git diff --check, clean Git all passed. 
+Why it exists: Prevent regressions + maintainability + type safety + reproducible secure repo. 
+The code:
+cd backend
+ruff check app scripts rag_pipeline.py
+mypy app rag_pipeline.py
+cd ../frontend
+npm run lint && npm run typecheck && npm run build
+What is happening: Python 3.12 pinned. ruff line120 py312 ignores limited style; mypy strict-ish + ignore_missing_imports. Frontend ESLint TS recommended + warning; vue-tsc. format exists. npm run build includes vue-tsc. .gitignore. No secrets printed/staged. This analysis did not create commits; existing commit ec13f0c contains prior Cloudflare milestone; current tree clean. No remote. 
+Evidence: Observed. 
+Byte 65: Docker Compose infrastructure
+Builds on: Byte 7, Byte 14, Byte 34  
+Connected to: Neo4j APOC GDS, Ollama, .env, persistent volumes, Cloudflare  
+File / Location: docker-compose.yml, docs/DEPLOY_CLOUDFLARE.md, README.md, docs/FINAL_REPORT.md, docs/REPAIR_REPORT.md
+In plain terms: Docker Compose supplies Neo4j + optional Ollama only; infrastructure data persists; app itself isn't containerized. 
+Why it exists: Reproducible local infrastructure + plugins + safe ports + persistence. 
+How it fits into the project: docker compose up -d neo4j; docker compose --profile llm up -d; backend/frontend run on host. 
+The code:
+neo4j:
+  image: neo4j:5.26-community
+  ports: ["127.0.0.1:7474:7474","127.0.0.1:7687:7687"]
+  NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?...}
+  NEO4J_PLUGINS: '["apoc","graph-data-science"]'
+  volumes: [neo4j-data:/data, neo4j-logs:/logs, neo4j-plugins:/plugins]
+ollama:
+  profiles: [llm]
+  ports: ["127.0.0.1:11434:11434"]
+  volumes: [ollama-data:/root/.ollama]
+What is happening: Named graphrag; graphrag-neo4j, graphrag-ollama. Neo4j health check. GDS gds.*, APOC apoc.*. restart. APOC plugin downloading + GDS procedure privileges; no GDS community version pin beyond Neo4j image auto plugin. No Dockerfile. No .dockerignore. docker compose down preserves; down -v documented dangerous but not run. NEO4J_*. Cloudflare exposes frontend only. 
+Evidence: Observed. 
+Byte 66: Cloudflare Tunnel + production serving readiness
+Builds on: Byte 49, Byte 65  
+Connected to: frontend/vite.config.ts, docs/DEPLOY_CLOUDFLARE.md, README.md, .gitignore, Cloudflare cloudflared  
+File / Location: docs/DEPLOY_CLOUDFLARE.md, frontend/vite.config.ts, .gitignore, frontend/.env.example
+In plain terms: Publicly tunnel only localhost:5185; FastAPI 8010, Ollama 11434, Neo4j 7474/7687 stay local; /api proxy. 
+Why it exists: Secure demo sharing + production handoff + hostname validation + private access. 
+How it fits into the project: Vite allowedHosts=['.trycloudflare.com'], proxy; production Nginx/Caddy /api/*. 
+The code:
+cloudflared tunnel --url http://localhost:5185
+cloudflared tunnel run graphrag   # named + Access + domain
+What is happening: Quick Tunnel ephemeral, development/demo, random URL, no stable domain/uptime; no automatic auth; without Cloudflare Access anyone with URL can use app. Access private named tunnel with deny-by-default + allowed users + MFA + short session. Named tunnel login, create, route dns, run, outside-repo config.yml, credentials-file, ingress hostname→http://localhost:5185, catch-all 404. No real token/domain/private path committed. Production npm run build, static frontend/dist, /api reverse proxy to 127.0.0.1:8010, Host, X-Forwarded-*, SPA fallback; Nginx/Caddy; don't expose Vite dev; vite preview staging. CORS no *. No SSE/WebSocket/streaming currently; future tests needed. Git ignore .cloudflared, .cloudflare, cert, key, cloudflared.deb, tunnel JSON; .env. No .trycloudflare.com global host disabling. Repo verification record in docs/DEPLOY_CLOUDFLARE.md. 
+Evidence: Observed source + recorded verification in prior milestone; this read-only Knowledge Byte run did not launch a tunnel. 
+Byte 67: Documentation + requirements + reproducibility
+Builds on: all previous  
+Connected to: README, REQUIREMENTS, PLAN, docs, FINAL_REPORT, backend/notebooks, env examples, docs/API, docs/ARCHITECTURE, docs/DEPLOY_CLOUDFLARE, docs/AUDIT_REPORT, docs/REPAIR_REPORT, docs/DIRECTORY_INSPECTION  
+File / Location: root + docs/
+In plain terms: Full setup + data pipeline + evaluation + testing + deployment + architecture + audit + original requirement IDs + known limitations. 
+Why it exists: Portfolio-grade onboarding + verified claims + reproducibility + honesty. 
+How it fits into the project: Root README; requirements distinguish [DOC], [FILL], [ASSUME], [OPEN]. 
+The code:
+python scripts/download_dataset.py
+python scripts/prepare_dataset.py
+python scripts/chunker.py --strategy all
+python scripts/build_graph.py --chunks-name semantic
+python scripts/evaluate.py
+What is happening: FIXED 100/0; fixed_token + sentence + semantic; all-MiniLM-L6-v2; 384; Neo4j schema; 0.85; top_k=5; depth=2; alpha=.7 beta=.3; lambda=.7; Recall@5/10 MRR ROUGE-L BERTScore; article-level; original honest n=0 matching + ~200 subject to availability; no fabricated metrics. Fixed random seed=42. No silent requirement changes. PLAN. docs. 
+Evidence: Observed. Some historical docs/FINAL_REPORT + FINAL_REPORT may use broader previous claims; current source + this audit corrections govern. Specifically current docs/REPAIR_REPORT has one statement “no explicit unsupported citations removed” broader than actual sanitize_citations; current FINAL_REPORT says [A1::c1], [999], [FAKE::nope]; actual ordinary bracket nuance in Byte 37 governs. Current docs/FINAL_REPORT says noise→singleton in assumptions, but actual semantic "singleton" groups noise per article; Byte 21 governs. 
+Evidence correction: Do not rely on prose claiming full “every claim linked” + test verification; explicit verified citation checks are partial. 
+Byte 68: Trivial package markers + generated assets + excluded artifacts
+Builds on: Byte 3  
+Connected to: repo root, frontend, backend, docs, .git  
+File / Location: backend/app/**/__init__.py, backend/__init__.py, frontend/src/assets, Pasted image*.png, .gitkeep, .python-version, .gitignore, frontend/postcss.config.js, frontend/tailwind.config.ts, frontend/index.html, frontend/public/fonts/Aspekta.woff2, frontend/public/favicon.svg, frontend/src/types/cytoscape-dagre.d.ts, frontend/eslint.config.js, frontend/package-lock.json
+In plain terms: Empty package markers, placeholders, original screenshots, bundled font + icon, type shim, Tailwind/PostCSS + ESLint + TS + lockfile support are accounted for. 
+Why it exists: Structure + build + type + style + reproducibility. 
+How it fits into the project: __init__.py makes Python packages; .gitkeep preserves empty generated dirs; Aspekta, favicon; cytoscape-dagre; PostCSS tailwindcss/autoprefixer; ESLint; Vite. 
+The code:
+declare module 'cytoscape-dagre'
+What is happening: Nine user screenshots Pasted image*.png + illustrative assets are source assets, not app runtime production data. backend/data/{raw,processed,chunks,evaluation} generated + ignored except .gitkeep. backend/notebooks/evaluation_report.md. Build dist, caches excluded. backend/app/__init__.py, backend/app/api/__init__.py, backend/app/api/routes/__init__.py, backend/app/core, models, services, providers, repositories, schemas, LLM __init__, frontend .gitkeep. Frontend/assets/.gitkeep. No backend/__init__.py listed at backend root in current repo. 
+Evidence: Observed. 
+Byte 69: Confirmed edge cases + implementation gotchas
+Builds on: all  
+Connected to: actual source + tests + known limitations  
+File / Location: cross-repository
+In plain terms: Important non-obvious behavior a developer should not assume. 
+Why it exists: Prevent regressions + accidental destructive operations + false claims. 
+How it fits into the project: Checklist before modifying chunking/retrieval/ingestion/evaluation/UI/infra. 
+The code:
+1. no auth; don't remove hypothetical checks
+2. no streaming; don't add docs-only claims
+3. no app-level background jobs
+4. no dataset matching guarantee
+5. no unsupported citation proof beyond IDs
+6. no article-level gold proof
+7. no finite vector DB check
+8. no graph cleanup on re-ingest
+9. no SEMANTIC_SIMILAR incremental recompute
+10. no query output strictly top_k; cap=max(top_k,10)
+11. noise != singleton
+12. centrality normalization includes injected zeros
+13. source prints `already registered` not relevant
+14. `n=0` evaluation metric keys absent
+15. `n=0` actual original matching
+What is happening:
+- Configuration: env cache; model/dim no migration; APP_DEBUG; HOST + explicit Uvicorn --host; VITE_API_TARGET; matching NEO4J_PASSWORD; no .env commit. 
+- Neo4j: per-operation repo; transient retries; no all-batch rollback; MERGE not full reconcile; clear_graph; SEMANTIC_SIMILAR strictly >0.85. 
+- Embeddings: CPU + accelerated; batch_size or, model reused; no output normalization unless requested; cosine. 
+- Chunking: per-article; singleton groups noise; is_noise; no sentence splitting overlong sentence; normalize_whitespace. 
+- Retrieval: G unknown=1, seeds; cycles; final; graph_expanded_results huge; expand_graph; FAILED; source. 
+- Citations: only verified IDs; [1], [chunk], [a::c], numeric; ordinary brackets; no full science verification; insufficient. 
+- Query decomposition: heuristic; max4; error fallback; original; force. 
+- Evaluation: no gold chunk relevance; recall empty→0; optional baseline conditions; BERTScore n=0; real matching n=0. 
+- Frontend: initial/final/expanded final bounding + separate motion; Ask only final; KG separate; buildGraphFromChunks no entities; Dataset local filter only page; Dashboard session. 
+- Safety: reset; clear_graph; docker compose down -v; no .env reads; no secrets; Cloudflare not exposing backend; no killing unrelated port owner. 
+- Deployment: Vite .trycloudflare.com; localhost vs container Ollama; production proxy; localhost:8000 conflict. 
+- Scope: no extra auth, no SQL, no queues, no streaming, no CI; no retrieval scoring changes made in this audit.
+Evidence: Observed from source + tests; no hypothetical bugs labeled confirmed. 
+Byte 70: Complete end-to-end workflows
+Builds on: Bytes 16–59  
+Connected to: CLI, FastAPI, Neo4j, Ollama, Vue  
+File / Location: backend/scripts, backend/app, frontend, docs, docker-compose.yml
+In plain terms: Actual inference workflows. 
+Why it exists: Connect individual modules into request + data journeys. 
+How it fits into the project: Use these paths when changing a layer. 
+The code:
+A. INGESTION
+scientific_papers[pubmed] + PubMedQA[pqa_labeled]
+→ DatasetService.prepare(5000,seed)
+→ selected_abstracts + matching + audit
+→ ChunkingService[fixed_token|sentence|semantic]
+→ JSONL + provenance
+→ EmbeddingService(all-MiniLM-L6-v2,384)
+→ EntityExtractionService(SciSpacy/spaCy)
+→ GraphService UNWIND MERGE
+→ Neo4j Article + Chunk + Entity + HAS_CHUNK + MENTIONS + SEMANTIC_SIMILAR(>0.85)
+→ vector index
+
+B. ASK
+Vue QueryView
+→ POST /api/v1/generation/answer
+→ FastAPI validation
+→ GraphRAGPipeline.answer
+→ embed question
+→ Neo4j vector top_k
+→ optional depth2 MENTIONS
+→ dedup + S=.7V+.3G
+→ optional query decomposition + merge
+→ optional GDS PageRank/Betweenness + S_final=.7S+.3C
+→ top evidence + citations + article/chunk IDs
+→ LocalProvider/OpenAI
+→ sanitize + verify explicit citations
+→ GenerationResponse + RetrievalResponse
+→ answer + evidence + KnowledgeGraph
+
+C. DIRECT RETRIEVAL
+POST /retrieval/query or retrieve(...)→ RetrievalResponse
+
+D. GRAPH EXPLORE
+GET /graph/chunks → GET /graph/subgraph
+→ accurate Article/Chunk/Entity + actual relationships
+→ Cytoscape + inspector + pan/zoom + selection + hover + highlight
+
+E. EVALUATION
+matching PubMedQA + article-level gold
+→ retrieval top10 + generated answer
+→ Recall@5 + Recall@10 + MRR + ROUGE-L + BERTScore
+→ per-question + aggregate + config + report
+→ phase3 on/off comparison + optional fixed baseline
+→ EvaluationView reads saved artifacts
+
+F. STATUS
+health + Neo4j + embedding + LLM + model
+→ Pinia + AppShell + Dashboard
+What is happening: sys.path scripts insert backend root. render Vue transition. proxy. All external service errors surfaced honestly. Retrieval/generation doesn't re-ingest or mutate existing graph. Graph rerank GDS projection created + dropped per query. No automatic query history persistence. 
+Evidence: Observed. 
+Final Project Map
+Architecture
+Vue 3 / TypeScript / Vite
+  components + views + Pinia + Router + Axios + Cytoscape + motion-v
+                    │ /api (Vite proxy | production reverse proxy)
+                    ▼
+FastAPI / Pydantic v2
+  api routes
+    → services
+      → Neo4jRepository → Neo4j 5.26 + APOC + GDS + vector index
+      → EmbeddingService → sentence-transformers/all-MiniLM-L6-v2 (384)
+      → EntityExtractionService → SciSpacy/spaCy
+      → LLMProvider
+          ├─ LocalProvider → Ollama/TGI OpenAI-compatible localhost
+          └─ OpenAIProvider → OpenAI-compatible hosted API
+
+offline scripts reuse DatasetService + ChunkingService + GraphService + evaluation
+Major components
+Component	Responsibility	Important files
+API app	FastAPI creation, CORS, lifecycle, routers, errors	backend/app/main.py, core, api/routes, schemas
+Configuration	env + safe defaults + settings cache	backend/app/core/config.py, .env.example, backend/.env.example
+Domain models	Article Chunk Entity Retrieval Generation	backend/app/models/*
+Dataset pipeline	reproducible PubMed + PubMedQA + matching + audit	dataset_service.py, download_dataset, prepare_dataset
+Chunking	fixed/sentence/semantic + provenance + JSONL	chunking_service, preprocessing_service, scripts/chunker.py
+Embeddings	cached MiniLM + batch + CPU + dims	embedding_service.py
+Scientific NER	typed entities + normalization + fallback	entity_extraction_service.py, install_models.sh
+Graph	schema + ingest + similarity + stats + subgraph	graph_service, scripts/build_graph, api/routes/graph, repositories
+Retrieval	vector + depth2 + dedup + scoring + contract + failure	retrieval_service, vector_service, reranking_service
+Optimization	query decomposition + GDS + centrality	query_decomposition_service, graph_reranking_service
+Generation	provider + prompt + grounding + verified citations + insufficient	llm_service, providers/llm, rag_pipeline, api/routes/generation
+Evaluation	matching + top10 + retrieval + generation + metrics + artifacts	evaluation_service, scripts/evaluate, scripts/manual_comparison, notebooks
+Frontend shell	router + nav + layout + status + theme + motion	App, main, AppShell, router, stores, styles, components
+Frontend views	Landing Dashboard Ask KG Pipeline Evaluation Dataset 404	frontend/src/views/*
+Graph visualization	Cytoscape render + interaction + inspector + accurate model	KnowledgeGraph, KnowledgeGraphView, graphModel, api
+Infrastructure	Neo4j APOC GDS + optional Ollama + local binding + persistence	docker-compose, .env, docs
+Cloudflare readiness	frontend-only tunnel + Access + named + production	docs/DEPLOY_CLOUDFLARE, vite, README, .gitignore
+Quality	backend/frontend/integration/E2E + lint + type + build	backend/tests, *.test.ts, test-setup, configs, reports
+Important data flows
+Article → HAS_CHUNK → Chunk → MENTIONS → Entity
+Article → HAS_CHUNK → Chunk(embedding:Float[384]) → vector queryNodes
+Chunk → SEMANTIC_SIMILAR(cosine>0.85) → Chunk
+Chunk seed → MENTIONS → Entity ← MENTIONS ← Chunk hop1
+          → MENTIONS → Entity ← MENTIONS ← Chunk hop2
+Question → embedding → initial + expanded + dedup + S(αV+βG)
+→ optional decomposed evidence merge → optional C(C_normalized) + S_final
+→ bounded evidence → grounded LLM → answer + verified citations + retrieval
+Matching QA + article gold chunks + generated + reference
+→ retrieval@5/@10 + MRR + ROUGE-L + BERTScore + aggregate
+User → Vue → FastAPI → Neo4j + Embeddings + LLM → Vue evidence/graph
+Important domain concepts
+Concept	Meaning	Where implemented
+Article	Real scientific paper/abstract + stable ID + optional title/date + source metadata	Article, DatasetService, MERGE_ARTICLE
+Chunk	Retrievable source segment + stable ID + embedding + provenance	Chunk, ChunkingService, MERGE_CHUNK, JSONL
+Entity	Normalized typed scientific mention shared across chunks	Entity, EntityExtractionService, MERGE_MENTION
+SEMANTIC_SIMILAR	Directed emitted link + score, created for cosine >0.85 pairs in current ingestion set	GraphService, MERGE_SEMANTIC_SIMILAR, Cypher >
+Vector retrieval	Nearest Chunk.embedding by cosine + query embedding + top_k	VECTOR_SEARCH, RetrievalService, vector index
+Graph expansion	Depth2 shared-entity discovery + d, G, cycles + dedup	HOP1_QUERY, HOP2_QUERY, _expand_graph
+Fusion	S=αV+βG, α=.7, β=.3, G=1/(1+d), V=(cos+1)/2 clamp	reranking_service, RetrievalService
+Centrality	Normalized PageRank/Betweenness + S_final=λS+(1-λ)C, λ=.7	GraphRerankingService, apply_centrality
+Query decomposition	Lightweight LLM complex→subquestions + original + merge/dedup; simple retained	QueryDecompositionService, GraphRAGPipeline
+Citation	Verified [article_id::chunk_id], actual AnswerCitation, unsupported a::c removed + insufficient	sanitize_citations, extract_citations, QueryView, KnowledgeGraph
+LLM	Async provider; local Ollama/TGI; OpenAI; no streaming; evidence prompt	LLMProvider, LocalProvider, OpenAIProvider, llm_service
+Gold evaluation	question_id, gold_article_id, gold_chunk_ids, reference_answer; article-level; matching PubMedQA	QARecord, matching, evaluation, EvaluationView
+RetrievalStatus	DISABLED, EMPTY, SUCCESS, FAILED + error + vector preserved	GraphExpansionStatus, RetrievalResponse
+UI state	query/answer/retrieval + KG nodes/edges + eval + graph + connection + session + theme	QueryView, KnowledgeGraphView, EvaluationView, stores
+Cloudflare	Frontend-only tunnel + /api + Access + production proxy	docs/DEPLOY_CLOUDFLARE, Vite, Nginx/Caddy
+Key takeaways
+ 1. backend/rag_pipeline.py is the reusable backend facade; app.main:app is FastAPI; frontend/src/main.ts is Vue.
+ 2. Real source truth is Neo4j + generated chunk files + saved evaluation artifacts; no placeholder scientific data. ScientificGraphDemo is explicitly illustrative.
+ 3. Article → Chunk → Entity; HAS_CHUNK, MENTIONS, SEMANTIC_SIMILAR; Chunk.embedding 384; Neo4j vector cosine + 0.85 separate strict semantic-link threshold.
+ 4. Retrieval top_k=5; actual output cap max(top_k,10); initial, expanded, final; depth2 chunk-hop (C→E→C→E→C), not simply two raw edges; V, G, S; G=1/(1+d).
+ 5. expand_graph, decompose, graph_rerank optional; graph expansion failure preserves vector + FAILED; no evidence honest; LLM errors no fabrication; no unsupported a::c; no full scientific entailment check.
+ 6. Citations map only to retrieved article_id::chunk_id; [1], [chunk], verified [a::c], unsupported numeric + a::c; source/chunk/article traceability.
+ 7. GET /health, /status, /graph/*, /chunks, /retrieval/query, /generation/answer, /query/decompose, /datasets/prepare, /chunking/run, /graph/ingest, /evaluation/*; no auth; no streaming; no jobs.
+ 8. Frontend /, /dashboard, /ask, /graph, /pipeline, /evaluation, /dataset, 404; real data + honest empty + loading + error + responsive + motion + reduced + light/dark.
+ 9. Ask uses single /generation/answer, Advanced + suggestions + retry + verified evidence + KG. KG uses real accurate bounded subgraph + sample + search + selection. Ask KG doesn't include entities unless supplied; KG explorer does.
+10. Semantic chunks fixed100/no-overlap; sentence256; semantic per-article HDBSCAN/agglomerative; noise retained + grouped in singleton, or attached nearest; not individual singleton per noise.
+11. SciSpacy + conservative casefold + punctuation + article + possessive; no aggressive synonym merging; model fallback; no NER silently fatal.
+12. SEMANTIC_SIMILAR not pruned stale; similarity computed for currently passed chunks, strictly >0.85, one i<j a→b; no incremental full-DB or stale cleanup; MERGE.
+13. Query + Chunk + Article MERGE; existing re-ingestion no reconciliation; reset destructive; no Neo4j data changed in this analysis.
+14. Offline scripts + generated artifacts + UMAP/t-SNE + provenance + reproducibility + tests + Docker + Cloudflare; no CI + app container.
+15. Runtime limitations: matching QA n=0, ~200 original not met, article-level not manual gold, no fabricated eval, actual model/LLM dependent + query/context/token + GDS limits + production untested; git no remote; no changes made.
+No repository source files were modified. Verification commands create only ignored test/build caches; no secrets, generated data, DB state, scientific answers, or commits were added by this Knowledge Byte task.
