@@ -26,9 +26,9 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_debug: bool = True
     log_level: str = "INFO"
-    host: str = "0.0.0.0"
-    port: int = 8000
-    cors_origins: str = "http://localhost:5173,http://localhost:4173"
+    host: str = "127.0.0.1"
+    port: int = 8010
+    cors_origins: str = "http://localhost:5185,http://localhost:4173,http://localhost:5173"
 
     # Reproducibility
     random_seed: int = 42

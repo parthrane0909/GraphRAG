@@ -23,6 +23,18 @@ frontend/dist/
 .env.*
 !.env.example
 !backend/.env.example
+!frontend/.env.example
+
+# Cloudflare tunnel credentials / temporary packages (keep outside repo; never commit)
+.cloudflared/
+.cloudflare/
+cloudflared.deb
+cert.pem
+*.pem
+*.key
+*.crt
+*.tunnel.json
+cloudflared-*.json
 
 # --- Generated data artifacts ---
 backend/data/raw/
@@ -33,12 +45,29 @@ backend/data/**/*.jsonl
 backend/data/**/*.png
 !backend/data/.gitkeep
 *.log
+*.pid
+*.dump
+*.sqlite
+*.sqlite3
+*.parquet
+*.arrow
+*.feather
 
-# --- Models / caches ---
+# --- Models / caches / weights ---
 .hf_cache/
 .cache/
 ~/.cache/
 backend/.cache/
+backend/models/
+backend/data/models/
+frontend/public/models/
+*.safetensors
+*.gguf
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.bin
 
 # --- OS / editor ---
 .DS_Store

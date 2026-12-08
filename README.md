@@ -243,27 +243,29 @@ API `http://localhost:8000`, docs `/docs`.
 
 **Frontend**
 ```bash
-cd frontend && npm install && npm run dev   # http://localhost:5173 (proxies /api → :8000)
+cd frontend && npm install && npm run dev   # http://localhost:5185 (proxies /api → :8010)
 ```
-`VITE_API_TARGET` can override the Vite proxy target; `frontend/.env.example` shows it.
+`VITE_API_TARGET` defaults to `http://localhost:8010` and overrides the Vite proxy target; `frontend/.env.example` shows it. Restart Vite after changing it.
 Vite reads `frontend/.env`, not `backend/.env`. No API key belongs in frontend.
 
-### If port 8000 / 5173 is already used (HTTP 401 or wrong app)
+### If another application uses the ports (HTTP 401 or wrong app)
 
 GraphRAG has **no authentication token**. A 401 `Authentication required` usually means `/api`
-is reaching another service on port 8000, not GraphRAG. **Do not disable another application's
-security.** Identify it (`ss -ltnp`, `curl -i http://localhost:8000/api/v1/health`), then either
-stop it yourself or run GraphRAG on free ports. Nothing in this repo kills existing services.
+is reaching another service, not GraphRAG. Port `8000`, in particular, is not assumed to belong
+to GraphRAG; the checked-in target is **8010**. **Do not disable another application's security.**
+Identify listeners (`ss -ltnp`, `curl -i http://localhost:8010/api/v1/health`), then either stop
+only services you started or choose free ports. Nothing in this repo kills existing services.
 
 ```bash
-# backend on free port 8010
+# backend
 cd backend && source .venv/bin/activate
-uvicorn app.main:app --host 0.0.0.0 --port 8010
+uvicorn app.main:app --host 127.0.0.1 --port 8010
 
-# frontend on free port 5185, proxy to GraphRAG on 8010 (separate terminal)
+# frontend, proxy to GraphRAG on 8010 (separate terminal)
 cd frontend
-VITE_API_TARGET=http://localhost:8010 npm run dev -- --host 0.0.0.0 --port 5185 --strictPort
+npm run dev -- --host 127.0.0.1 --port 5185 --strictPort
 ```
+Set `VITE_API_TARGET=http://localhost:8010` only when FastAPI listens on another local target.
 On Windows use `set VITE_API_TARGET=http://localhost:8010` before `npm run dev`.
 Verify `GET /api/v1/health` returns `app: GraphRAG for Scientific Literature`, not another app.
 Likewise Vite `strictPort` prevents silently opening a port with an unintended proxy.
@@ -271,7 +273,61 @@ Likewise Vite `strictPort` prevents silently opening a port with an unintended p
 **Ollama inside Docker.** A host-run backend uses `LOCAL_LLM_BASE_URL=http://localhost:11434/v1`.
 A backend container on the Compose `llm` profile uses `http://ollama:11434/v1`, not `localhost`.
 
-## 23. Environment configuration
+## 23. Cloudflare Tunnel + production serving
+
+**Complete guide:** `docs/DEPLOY_CLOUDFLARE.md`.
+
+Expose **only** the frontend on `localhost:5185`. Frontend `/api/*` is proxied to local FastAPI
+`localhost:8010`; FastAPI reaches local Neo4j `localhost:7687` and Ollama `localhost:11434`.
+**Do not** tunnel FastAPI, Ollama, Neo4j Browser, Neo4j Bolt, or port `8000`. No app login is
+added; use **Cloudflare Access** for private demonstrations.
+
+### Temporary Quick Tunnel (development / demonstration)
+
+```bash
+cloudflared tunnel --url http://localhost:5185
+```
+
+Open the printed `https://<random>.trycloudflare.com`. It is ephemeral; no stable domain, uptime
+guarantee, or automatic Cloudflare Access. Stop with Ctrl+C. Vite narrowly allows
+`.trycloudflare.com`; host validation is not disabled. No `VITE_API_TARGET` change is needed for
+public `/api` because calls are same-origin. **Ctrl+C shutdown; do not run `docker compose down -v`.**
+
+### Named Cloudflare Tunnel (stable domain + Access)
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create graphrag
+cloudflared tunnel route dns graphrag graphrag.example.com   # replace with your domain
+cloudflared tunnel run graphrag
+```
+
+Outside-repo `$HOME/.cloudflared/config.yml` ingress maps your hostname to `http://localhost:5185`
+plus `http_status:404`. Credentials remain in `$HOME/.cloudflared`, not Git. No real token or
+private domain is supplied. Configure a Cloudflare Access application + deny-by-default policy
+(allow intended users + MFA; short session). Public same-origin `/api` needs no CORS `*`; don't
+add FastAPI to tunnel ingress. See guide for full configuration and secret-safe placeholders.
+
+### Production
+
+```bash
+cd frontend && npm run build
+```
+
+Serve `frontend/dist` with Nginx/Caddy/another production static server on loopback `5185`.
+Proxy `/api/*` to `http://127.0.0.1:8010`, preserve `/api`, `Host`, `X-Forwarded-*`, and SPA
+`index.html` fallback. Point Cloudflare named tunnel only to this frontend. **Do not expose
+`npm run dev`.** `vite preview` + proxy exists only for staging; it is not recommended production.
+
+### Streaming + shutdown
+
+Current app uses JSON request/response only: **no SSE, WebSockets, or LLM streaming**. No special
+Cloudflare streaming configuration is needed. If added, test actual tunnel buffering, reconnects,
+timeouts, WebSockets and Access. Shutdown Ctrl+C cloudflared/frontend/FastAPI; `docker compose
+stop` or `docker compose down` **without `-v`** preserves infrastructure data; never delete Neo4j
+volumes.
+
+## 24. Environment configuration
 
 `.env.example` → `.env`. **No secrets in code/frontend; `.env` git-ignored.** Key vars:
 `NEO4J_URI/USER/PASSWORD/DATABASE`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION=384`,
@@ -282,7 +338,7 @@ A backend container on the Compose `llm` profile uses `http://ollama:11434/v1`, 
 `CENTRALITY_LAMBDA=0.7`, `CENTRALITY_ALGORITHM`, `RANDOM_SEED=42`, `DATASET_SAMPLE_SIZE=5000`,
 `EVAL_SAMPLE_SIZE=200`, dataset names, `CHUNKING_STRATEGY`. `HF_TOKEN` optional. Frontend `VITE_API_TARGET` controls the Vite `/api` proxy; no `VITE_*` secrets.
 
-## 24. Data pipeline (exact commands)
+## 25. Data pipeline (exact commands)
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -297,7 +353,7 @@ python scripts/evaluate.py --baseline fixed_token  # optional baseline
 ```
 **Phase-4 matching caveat:** see §6 + eval report; actual `n` reported.
 
-## 25. Running tests
+## 26. Running tests
 
 ```bash
 # backend
@@ -310,7 +366,7 @@ cd frontend && npm run test && npm run lint && npm run typecheck && npm run buil
 **Real-Neo4j integration + E2E** run when Neo4j is up (not skipped-silently; reported).
 **No API keys needed** for unit tests. **Passed/Failed/Skipped/Not-executed** distinguished.
 
-## 26. Docker commands
+## 27. Docker commands
 
 ```bash
 docker compose up -d neo4j                  # start; persistent volume; APOC+GDS
@@ -323,7 +379,7 @@ docker compose down -v                      # DESTROY data (explicit!)
 docker exec graphrag-neo4j cypher-shell -u neo4j -p "$NEO4J_PASSWORD" "RETURN gds.version(), apoc.version()"
 ```
 
-## 27. Project directory structure
+## 28. Project directory structure
 
 ```
 GraphRAG/
@@ -340,7 +396,7 @@ GraphRAG/
 ├── frontend/src/{components,views,layouts,router,stores,services,composables,types,animations,styles,assets}
 ```
 
-## 28. Known limitations
+## 29. Known limitations
 
 See `REQUIREMENTS.md` + `backend/notebooks/evaluation_report.md`. Notably:
 - `alexaapo/scientific_papers` not on Hub → schema-identical `armanc` mirror (recorded, not silent).
@@ -356,7 +412,7 @@ See `REQUIREMENTS.md` + `backend/notebooks/evaluation_report.md`. Notably:
 - GDS community tier; projection per request; no multi-user; in-process jobs (not distributed).
 - Neo4j required for retrieval; honest unavailable states; no relational DB.
 
-## 29. Assumptions & recommended fills
+## 30. Assumptions & recommended fills
 
 See `REQUIREMENTS.md` §20/§21 + `PLAN.md`. Recommended (not PDF-mandated): α=0.7/β=0.3, `G=1/(1+d)`,
 λ=0.7, `1/(1+d)`, chunk-id scheme, distance semantics, V normalization, sentence-limit 256,
@@ -366,7 +422,7 @@ mirror fallback, PMID recovery, honest matching reporting. **Documented values p
 5000; 3 strategies; 100/0; MiniLM-L6-v2; 384; Neo4j; APOC; GDS; **0.85**; schema; `top_k=5`;
 **depth 2**; metrics; phases.
 
-## 30. Future improvements
+## 31. Future improvements
 
 Manually annotate chunk-level gold; richer entity typing + disambiguation; learn α/β/λ; reranker
 model; streaming; auth; CI; pgvector comparison (not added); incremental ingestion; caching;
