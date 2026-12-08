@@ -305,3 +305,10 @@ Legend: **PASS** (evidence) · **PARTIAL** · **FAIL** · **NOT EXECUTED**.
 "subject to availability" + "report actual count + limitation"; machinery + real matching verified;
 **no fabrication**). **One environmental PARTIAL:** no image-input/no browser → programmatic
 screenshot QA + headless render + tests, not pixel-diff. **No FAIL. No silently-skipped.**
+
+
+---
+
+## 2026-12-08 — Complete audit, repairs, UX, verification update
+
+See `docs/AUDIT_REPORT.md`, `docs/REPAIR_REPORT.md`, and root `FINAL_REPORT.md`. Confirmed source-traceability, graph mapping, rendering lifecycle, status, citation, reliability, UX, animation, and dependency defects were repaired without altering documented GraphRAG requirements.

@@ -18,6 +18,8 @@ class RetrievedChunk(BaseModel):
     chunk_id: str
     article_id: str
     text: str
+    article_title: str | None = None
+    article_pub_date: str | None = None
     similarity_score: float          # V(c): normalized vector similarity [0,1]
     graph_relevance: float           # G(c): normalized graph relevance, 1/(1+d)
     graph_distance: int | None = None

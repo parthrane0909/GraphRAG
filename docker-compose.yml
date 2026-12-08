@@ -16,7 +16,7 @@ services:
       - "7474:7474"   # HTTP browser
       - "7687:7687"   # Bolt
     environment:
-      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-graphrag-password}"
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}"
       NEO4J_PLUGINS: '["apoc","graph-data-science"]'   # APOC + GDS [DOC]
       NEO4J_dbms_security_procedures_unrestricted: "gds.*,apoc.*"
       NEO4J_dbms_security_procedures_allowlist: "gds.*,apoc.*"
@@ -27,7 +27,7 @@ services:
       - neo4j-logs:/logs
       - neo4j-plugins:/plugins
     healthcheck:
-      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD:-graphrag-password}", "RETURN 1"]
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}", "RETURN 1"]
       interval: 10s
       timeout: 5s
       retries: 12

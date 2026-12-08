@@ -65,3 +65,15 @@ def test_citations_traceability() -> None:
     answer = "p53 is a tumor suppressor [A1::c1]."
     cites = extract_citations(answer, _chunks())
     assert len(cites) == 1 and cites[0].article_id == "A1" and cites[0].chunk_id == "c1"
+
+
+def test_citation_verification_removes_unsupported_and_keeps_real() -> None:
+    from app.services.llm_service import sanitize_citations
+
+    answer = "Supported [A1::c1]. Unsupported [FAKE::nope]. Legacy [c1]. Number [1]."
+    cleaned = sanitize_citations(answer, _chunks())
+    assert "[A1::c1]" in cleaned
+    assert "[FAKE::nope]" not in cleaned
+    assert "[c1]" not in cleaned  # chunk-only shorthand is normalized or rejected
+    assert "[A1::c1]" in cleaned  # valid [1] mapped to verified source
+    assert "[1]" not in cleaned

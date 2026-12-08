@@ -125,6 +125,7 @@ async def run_eval(args) -> dict:
             "generation metrics vs PubMedQA long answers; small local LLM may lower scores",
         ],
     }
+    repo.close()
     return report
 
 

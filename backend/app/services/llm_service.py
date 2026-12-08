@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from app.core.config import get_settings
 from app.core.exceptions import LLMProviderError
 from app.models.generation import AnswerCitation
@@ -54,8 +56,41 @@ def build_evidence_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     return EVIDENCE_TEMPLATE.format(question=question.strip(), evidence=evidence)
 
 
+CITATION_BRACKET_RE = re.compile(r"\[([^\[\]]+)\]")
+
+
+def sanitize_citations(answer: str, chunks: list[RetrievedChunk]) -> str:
+    """Remove explicit article_id::chunk_id citations that are not in retrieved evidence."""
+    valid_keys = {f"{c.article_id}::{c.chunk_id}" for c in chunks}
+    chunk_to_full = {c.chunk_id: f"[{c.article_id}::{c.chunk_id}]" for c in chunks}
+
+    def _check(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        if inner in valid_keys:
+            return match.group(0)
+        if inner in chunk_to_full:
+            return chunk_to_full[inner]
+        if "::" not in inner:
+            return match.group(0)
+        return ""
+
+    cleaned = CITATION_BRACKET_RE.sub(_check, answer)
+    # Models sometimes cite the numbered evidence list; map valid [n] to verified source citations.
+    numeric_re = re.compile(r"\[(\d+)\]")
+
+    def _check_number(match: re.Match[str]) -> str:
+        n = int(match.group(1))
+        if 1 <= n <= len(chunks):
+            c = chunks[n - 1]
+            return f"[{c.article_id}::{c.chunk_id}]"
+        return ""
+
+    cleaned = numeric_re.sub(_check_number, cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
 def extract_citations(answer: str, chunks: list[RetrievedChunk]) -> list[AnswerCitation]:
-    """Traceability: citations for chunks actually referenced + all evidence provided."""
+    """Return verified citations actually referenced in answer; evidence itself remains attached."""
     cited: list[AnswerCitation] = []
     seen: set[str] = set()
     for c in chunks:

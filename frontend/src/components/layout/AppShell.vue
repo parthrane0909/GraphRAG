@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import ThemeToggle from './ThemeToggle.vue'
 import { useStatusStore } from '@/stores/status'
@@ -18,9 +18,25 @@ const nav = [
   { to: '/evaluation', label: 'Evaluation', name: 'evaluation' },
   { to: '/dataset', label: 'Dataset & Chunking', name: 'dataset' },
 ]
-const isActive = (name: string) => computed(() => route.name === name).value
+const isActive = (name: string) => route.name === name
 
-onMounted(() => { theme.init(); status.loadStatus(); status.loadGraphStats() })
+const connectionLabel = computed(() => ({
+  checking: 'Checking', connected: 'Connected', degraded: 'Degraded', offline: 'Offline',
+}[status.connectionState]))
+const connectionColor = computed(() => {
+  if (status.connectionState === 'connected') return 'var(--green)'
+  if (status.connectionState === 'checking') return 'var(--amber)'
+  if (status.connectionState === 'degraded') return 'var(--amber)'
+  return 'var(--acc)'
+})
+let poll: ReturnType<typeof setInterval> | null = null
+
+async function refreshStatus() { await status.loadStatus() }
+onMounted(() => {
+  theme.init(); void status.loadStatus(); void status.loadGraphStats()
+  poll = setInterval(() => void refreshStatus(), 15000)
+})
+onUnmounted(() => { if (poll) clearInterval(poll); poll = null })
 </script>
 
 <template>
@@ -41,9 +57,9 @@ onMounted(() => { theme.init(); status.loadStatus(); status.loadGraphStats() })
         </ul>
         <div class="flex items-center gap-2">
           <span class="hidden md:inline-flex items-center gap-1.5 mono text-xs" style="color:var(--mut)"
-            :title="status.status?.neo4j?.reachable ? 'Neo4j reachable' : 'Neo4j unavailable'">
-            <span :style="`width:7px;height:7px;border-radius:99px;background:${status.status?.neo4j?.reachable ? 'var(--green)' : 'var(--amber)'}`" />
-            {{ status.status?.neo4j?.reachable ? 'Neo4j' : 'offline' }}
+            :title="`API: ${status.backendOnline ? 'connected' : 'offline'} · Neo4j: ${status.status?.neo4j?.reachable ? 'connected' : 'offline'} · Embedding: ${status.status?.embedding_model_loaded ? 'connected' : 'degraded'} · LLM: ${status.status?.llm?.status ?? 'checking'}`">
+            <span :style="`width:7px;height:7px;border-radius:99px;background:${connectionColor}`" />
+            {{ connectionLabel }}
           </span>
           <ThemeToggle />
           <details class="lg:hidden relative">

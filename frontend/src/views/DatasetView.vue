@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import Reveal from '@/components/common/Reveal.vue'
 import { apiClient } from '@/services/api'
+import { apiErrorMessage } from '@/services/errors'
 import type { ChunkSummary } from '@/types'
 
 const strategies = ['fixed_token', 'sentence', 'semantic'] as const
@@ -16,7 +17,7 @@ async function load() {
   try { const r = await apiClient.chunks({ strategy: activeStrategy.value, limit: 30 }); chunks.value = r.items; total.value = r.total } catch (e) { error.value = msg(e); chunks.value = [] } finally { loading.value = false }
 }
 function setStrategy(s: string) { activeStrategy.value = s; load() }
-function msg(e: unknown): string { return e && typeof e === 'object' && 'message' in e ? String((e as { message: string }).message) : 'Request failed' }
+function msg(e: unknown): string { return apiErrorMessage(e) }
 const filtered = computed(() => query.value ? chunks.value.filter((c) => c.text.toLowerCase().includes(query.value.toLowerCase()) || c.chunk_id.includes(query.value)) : chunks.value)
 
 const chunkingInfo = [

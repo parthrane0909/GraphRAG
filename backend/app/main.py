@@ -52,25 +52,22 @@ def create_app() -> FastAPI:
 
 
 def _register_feature_routers(app: FastAPI) -> None:
-    """Register optional routers if their modules are available (added in later increments)."""
-    try:
-        from app.api.routes import (
-            chunking,
-            evaluation,
-            generation,
-            graph,
-            ingestion,
-            retrieval,
-        )
+    """Register feature routers. Import/configuration failures must not silently hide endpoints."""
+    from app.api.routes import (
+        chunking,
+        evaluation,
+        generation,
+        graph,
+        ingestion,
+        retrieval,
+    )
 
-        app.include_router(ingestion.router, prefix="/api/v1", tags=["ingestion"])
-        app.include_router(chunking.router, prefix="/api/v1", tags=["chunking"])
-        app.include_router(graph.router, prefix="/api/v1", tags=["graph"])
-        app.include_router(retrieval.router, prefix="/api/v1", tags=["retrieval"])
-        app.include_router(generation.router, prefix="/api/v1", tags=["generation"])
-        app.include_router(evaluation.router, prefix="/api/v1", tags=["evaluation"])
-    except ImportError:  # pragma: no cover - routers not yet created
-        pass
+    app.include_router(ingestion.router, prefix="/api/v1", tags=["ingestion"])
+    app.include_router(chunking.router, prefix="/api/v1", tags=["chunking"])
+    app.include_router(graph.router, prefix="/api/v1", tags=["graph"])
+    app.include_router(retrieval.router, prefix="/api/v1", tags=["retrieval"])
+    app.include_router(generation.router, prefix="/api/v1", tags=["generation"])
+    app.include_router(evaluation.router, prefix="/api/v1", tags=["evaluation"])
 
 
 app = create_app()

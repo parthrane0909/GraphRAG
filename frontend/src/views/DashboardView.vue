@@ -29,14 +29,14 @@ const badEmb = computed(() => status.graphStats?.embeddings?.chunks_with_bad_or_
     <!-- pipeline status -->
     <Reveal :delay="180">
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
-        <div class="card p-4"><div class="eyebrow mb-1">Neo4j</div><div class="font-semibold" :style="`color:${status.status?.neo4j?.reachable ? 'var(--green)' : 'var(--amber)'}`">{{ status.status?.neo4j?.reachable ? 'Reachable' : 'Unavailable' }}</div></div>
-        <div class="card p-4"><div class="eyebrow mb-1">Embedding</div><div class="font-semibold mono text-sm">{{ status.status?.embedding_model ?? '—' }}</div></div>
-        <div class="card p-4"><div class="eyebrow mb-1">LLM</div><div class="font-semibold mono text-sm">{{ status.status?.llm_provider ?? '—' }} · {{ status.status?.llm_model ?? '—' }}</div></div>
-        <div class="card p-4"><div class="eyebrow mb-1">Threshold</div><div class="font-semibold mono">{{ status.status?.semantic_similarity_threshold ?? '—' }}</div></div>
+        <div class="card p-4"><div class="eyebrow mb-1">Backend API</div><div class="font-semibold" :style="`color:${status.backendOnline ? 'var(--green)' : 'var(--amber)'}`">{{ status.backendOnline ? 'Connected' : 'Offline' }}</div></div>
+        <div class="card p-4"><div class="eyebrow mb-1">Neo4j</div><div class="font-semibold" :style="`color:${status.status?.neo4j?.reachable ? 'var(--green)' : 'var(--amber)'}`">{{ status.status?.neo4j?.reachable ? 'Connected' : 'Offline' }}</div></div>
+        <div class="card p-4"><div class="eyebrow mb-1">Embedding</div><div class="font-semibold mono text-sm">{{ status.status?.embedding?.status ?? (status.status?.embedding_model_loaded ? 'Connected' : 'Degraded') }}<div class="text-xs" style="color:var(--mut)">{{ status.status?.embedding_model ?? '—' }}</div></div></div>
+        <div class="card p-4"><div class="eyebrow mb-1">Ollama / LLM</div><div class="font-semibold mono text-sm">{{ status.status?.llm?.status ?? 'checking' }}<div class="text-xs" style="color:var(--mut)">{{ status.status?.llm_provider ?? '—' }} · {{ status.status?.llm_model ?? '—' }}</div></div></div>
       </div>
     </Reveal>
 
-    <p v-if="status.error" class="card p-4 mb-6" style="border-color:var(--amber);color:var(--amber)" role="alert">{{ status.error }}</p>
+    <p v-if="status.error || status.graphError" class="card p-4 mb-6" style="border-color:var(--amber);color:var(--amber)" role="alert">{{ status.error || status.graphError }}</p>
 
     <div v-if="status.loading" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
       <div v-for="i in 6" :key="i" class="card p-5"><div class="skeleton h-4 w-24 mb-3" /><div class="skeleton h-8 w-20" /></div>

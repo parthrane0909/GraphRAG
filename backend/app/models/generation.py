@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from app.models.retrieval import GraphExpansionStatus
+from app.models.retrieval import GraphExpansionStatus, RetrievalResponse
 
 
 class AnswerCitation(BaseModel):
@@ -26,3 +26,4 @@ class GenerationResponse(BaseModel):
     provider: str | None = None
     graph_expansion_status: GraphExpansionStatus | None = None
     subqueries: list[str] | None = None
+    retrieval: RetrievalResponse | None = None

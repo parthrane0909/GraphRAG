@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import Reveal from '@/components/common/Reveal.vue'
 import { apiClient } from '@/services/api'
+import { apiErrorMessage } from '@/services/errors'
 import type { EvalAggregate } from '@/types'
 
 const loading = ref(false); const error = ref<string | null>(null)
@@ -12,7 +13,7 @@ async function load() {
   loading.value = true; error.value = null
   try { artifacts.value = (await apiClient.evaluationResults()).artifacts } catch (e) { error.value = msg(e) } finally { loading.value = false }
 }
-function msg(e: unknown): string { return e && typeof e === 'object' && 'message' in e ? String((e as { message: string }).message) : 'Request failed' }
+function msg(e: unknown): string { return apiErrorMessage(e) }
 
 const report = computed(() => artifacts.value['evaluation_report.json'] ?? null)
 const aggregate = computed<EvalAggregate | null>(() => report.value?.aggregate ?? null)

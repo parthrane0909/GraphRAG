@@ -25,3 +25,24 @@ def test_embedding_batch_size_no_recompute_cache() -> None:
     a = embedding_service.encode(["same text"], batch_size=8)
     b = embedding_service.encode(["same text"], batch_size=1)
     np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-5)
+
+
+def test_cpu_fallback_when_accelerated_init_fails(monkeypatch) -> None:
+    import app.services.embedding_service as em
+
+    service = em.EmbeddingService()
+    monkeypatch.setattr(em, "_preferred_device", lambda: "cuda")
+    calls: list[str] = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, name: str, *, device: str) -> None:
+            calls.append(device)
+            if device != "cpu":
+                raise RuntimeError("CUDA unavailable")
+
+    import sentence_transformers
+
+    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", FakeSentenceTransformer)
+    model = service._ensure_model()
+    assert isinstance(model, FakeSentenceTransformer)
+    assert calls == ["cuda", "cpu"]

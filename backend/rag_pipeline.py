@@ -19,6 +19,7 @@ from app.services.llm_service import (
     build_evidence_prompt,
     extract_citations,
     get_llm_provider,
+    sanitize_citations,
 )
 from app.services.query_decomposition_service import QueryDecompositionService
 
@@ -56,6 +57,7 @@ class GraphRAGPipeline:
 
         question = question.strip()
         subqueries: list[str] | None = None
+        retrieval_view: RetrievalResponse
 
         if decompose:
             d = await self.decomposer.decompose(question)
@@ -65,14 +67,18 @@ class GraphRAGPipeline:
                 responses.append(self.retrieve(d["original_question"], top_k=top_k, expand_graph=expand_graph))
                 chunks = _merge_dedup([r.final_ranked_chunks for r in responses])
                 expansion_status = responses[0].graph_expansion_status
+                original = responses[-1]
+                retrieval_view = original.model_copy(update={"query": question, "final_ranked_chunks": chunks[: max(top_k, 10)]})
             else:
                 r = self.retrieve(question, top_k=top_k, expand_graph=expand_graph)
                 chunks = r.final_ranked_chunks
                 expansion_status = r.graph_expansion_status
+                retrieval_view = r
         else:
             r = self.retrieve(question, top_k=top_k, expand_graph=expand_graph)
             chunks = r.final_ranked_chunks
             expansion_status = r.graph_expansion_status
+            retrieval_view = r
 
         if graph_rerank and chunks:
             from app.services.graph_reranking_service import GraphRerankingService
@@ -88,6 +94,7 @@ class GraphRAGPipeline:
                 answer="Insufficient evidence: no scientific chunks were retrieved for this question.",
                 citations=[], source_article_ids=[], chunk_ids=[], evidence_count=0,
                 insufficient_evidence=True, graph_expansion_status=expansion_status, subqueries=subqueries,
+                retrieval=retrieval_view.model_copy(update={"final_ranked_chunks": [], "chunk_ids": [], "source_article_ids": []}),
             )
 
         try:
@@ -96,7 +103,7 @@ class GraphRAGPipeline:
             from app.core.exceptions import LLMProviderError
             raise LLMProviderError("Grounded generation failed", detail=str(exc)) from exc
 
-        answer_text = resp.text.strip()
+        answer_text = sanitize_citations(resp.text.strip(), evidence_chunks)
         insufficient = _detect_insufficient(answer_text) or not evidence_chunks
         citations = extract_citations(answer_text, evidence_chunks)
         return GenerationResponse(
@@ -109,6 +116,11 @@ class GraphRAGPipeline:
             insufficient_evidence=insufficient,
             model=resp.model, provider=resp.provider,
             graph_expansion_status=expansion_status, subqueries=subqueries,
+            retrieval=retrieval_view.model_copy(update={
+                "final_ranked_chunks": chunks[: max(top_k, 10)],
+                "chunk_ids": [c.chunk_id for c in chunks[: max(top_k, 10)]],
+                "source_article_ids": sorted({c.article_id for c in chunks[: max(top_k, 10)] if c.article_id}),
+            }),
         )
 
 

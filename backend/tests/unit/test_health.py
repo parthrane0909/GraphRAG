@@ -46,3 +46,22 @@ def test_sanitize_redacts_secrets() -> None:
     assert "ABC123" not in out
     assert "TOKENXYZ" not in out
     assert "***REDACTED***" in out
+
+
+def test_no_unexpected_authentication_required_on_core_api() -> None:
+    client = TestClient(create_app())
+    assert client.get("/api/v1/health", headers={"Authorization": "Bearer invalid"}).status_code == 200
+    # Validation (not authorization) is the only rejection for a malformed request.
+    r = client.post("/api/v1/retrieval/query", json={"query": "", "top_k": 1})
+    assert r.status_code == 422
+    body = r.json()["error"]
+    assert body["code"] == "VALIDATION_ERROR" and body["message"]
+    assert r.status_code != 401
+
+
+def test_invalid_payload_does_not_leak_secrets() -> None:
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    secret = "super-secret-password"
+    r = client.post("/api/v1/retrieval/query", json={"query": secret, "top_k": -1})
+    assert r.status_code == 422
+    assert secret not in r.text

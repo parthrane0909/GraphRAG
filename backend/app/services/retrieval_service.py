@@ -25,15 +25,21 @@ MENTIONS_PATTERN = "(:Chunk)-[:MENTIONS]->(:Entity)<-[:MENTIONS]-(:Chunk)"
 HOP1_QUERY = """
 MATCH (seed:Chunk)-[:MENTIONS]->(e:Entity)<-[:MENTIONS]-(other:Chunk)
 WHERE seed.chunk_id IN $seed_ids AND other.chunk_id <> seed.chunk_id
-RETURN DISTINCT other.chunk_id AS chunk_id, other.article_id AS article_id,
-       other.text AS text, other.embedding AS embedding
+OPTIONAL MATCH (other_article:Article)-[:HAS_CHUNK]->(other)
+RETURN DISTINCT other.chunk_id AS chunk_id,
+       coalesce(other.article_id, other_article.article_id, '') AS article_id,
+       other.text AS text, other.embedding AS embedding,
+       other_article.title AS article_title, other_article.pub_date AS article_pub_date
 """
 
 HOP2_QUERY = """
 MATCH (seed:Chunk)-[:MENTIONS]->(e:Entity)<-[:MENTIONS]-(other:Chunk)
 WHERE seed.chunk_id IN $seed_ids AND NOT other.chunk_id IN $exclude AND other.chunk_id <> seed.chunk_id
-RETURN DISTINCT other.chunk_id AS chunk_id, other.article_id AS article_id,
-       other.text AS text, other.embedding AS embedding
+OPTIONAL MATCH (other_article:Article)-[:HAS_CHUNK]->(other)
+RETURN DISTINCT other.chunk_id AS chunk_id,
+       coalesce(other.article_id, other_article.article_id, '') AS article_id,
+       other.text AS text, other.embedding AS embedding,
+       other_article.title AS article_title, other_article.pub_date AS article_pub_date
 """
 
 ARTICLE_QUERY = "MATCH (c:Chunk {chunk_id: $cid}) RETURN c.article_id AS article_id, c.text AS text, c.embedding AS embedding"
@@ -63,6 +69,8 @@ class RetrievalService:
     ) -> RetrievalResponse:
         if top_k <= 0:
             raise ValueError("top_k must be > 0")
+        if not query.strip():
+            raise ValueError("query must not be blank")
         a, b = fusion_params()
         alpha = a if alpha is None else alpha
         beta = b if beta is None else beta
@@ -85,6 +93,7 @@ class RetrievalService:
             seeds.append(
                 RetrievedChunk(
                     chunk_id=cid, article_id=r.get("article_id") or "", text=r.get("text") or "",
+                    article_title=r.get("article_title"), article_pub_date=r.get("article_pub_date"),
                     similarity_score=v, graph_relevance=1.0, graph_distance=0, score=v, source="vector",
                 )
             )
@@ -160,6 +169,7 @@ class RetrievalService:
             g = graph_relevance(d)
             return RetrievedChunk(
                 chunk_id=cid, article_id=r.get("article_id") or "", text=r.get("text") or "",
+                article_title=r.get("article_title"), article_pub_date=r.get("article_pub_date"),
                 similarity_score=v, graph_relevance=g, graph_distance=d,
                 score=fuse_score(v, g, *fusion_params()), source="graph",
             )
@@ -197,4 +207,8 @@ def _normalize_similarity(cosine: float) -> float:
 
 def retrieve(query: str, top_k: int = 5, expand_graph: bool = True, **kwargs) -> RetrievalResponse:
     """Module-level convenience matching the required signature."""
-    return RetrievalService().retrieve(query, top_k=top_k, expand_graph=expand_graph, **kwargs)
+    service = RetrievalService()
+    try:
+        return service.retrieve(query, top_k=top_k, expand_graph=expand_graph, **kwargs)
+    finally:
+        service.repo.close()

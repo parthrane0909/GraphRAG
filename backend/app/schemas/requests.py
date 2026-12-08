@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must not be blank")
+    return value
 
 
 class ChunkingRunRequest(BaseModel):
@@ -31,6 +37,11 @@ class RetrievalQueryRequest(BaseModel):
     alpha: float | None = None
     beta: float | None = None
 
+    @field_validator("query")
+    @classmethod
+    def query_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
+
 
 class GenerationAnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
@@ -39,10 +50,20 @@ class GenerationAnswerRequest(BaseModel):
     decompose: bool = False
     graph_rerank: bool = False
 
+    @field_validator("question")
+    @classmethod
+    def question_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
+
 
 class QueryDecomposeRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     force: bool | None = None
+
+    @field_validator("question")
+    @classmethod
+    def question_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
 
 
 class EvaluationRunRequest(BaseModel):

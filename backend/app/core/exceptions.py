@@ -6,6 +6,9 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.core.config import get_settings
+from app.core.logging import sanitize
+
 
 class GraphRAGError(Exception):
     """Base domain error."""
@@ -56,8 +59,20 @@ class GraphExpansionError(GraphRAGError):
     code = "GRAPH_EXPANSION_ERROR"
 
 
+def _safe_detail(detail: object | None) -> object | None:
+    if detail is None:
+        return None
+    if isinstance(detail, str):
+        return sanitize(detail)
+    if isinstance(detail, list):
+        return [_safe_detail(x) for x in detail]
+    if isinstance(detail, dict):
+        return {str(k): _safe_detail(v) for k, v in detail.items()}
+    return detail
+
+
 def error_payload(code: str, message: str, detail: object | None = None) -> dict[str, object]:
-    return {"error": {"code": code, "message": message, "detail": detail}}
+    return {"error": {"code": code, "message": sanitize(message), "detail": _safe_detail(detail)}}
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -70,14 +85,19 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Do not echo rejected input values (which may contain credentials or sensitive text).
+        safe_errors = [
+            {k: v for k, v in err.items() if k in {"type", "loc", "msg", "url"}}
+            for err in exc.errors()
+        ]
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content=error_payload("VALIDATION_ERROR", "Request validation failed", exc.errors()),
+            content=error_payload("VALIDATION_ERROR", "Request validation failed", safe_errors),
         )
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=error_payload("INTERNAL_ERROR", "An unexpected error occurred", str(exc)),
+            content=error_payload("INTERNAL_ERROR", "An unexpected error occurred", str(exc) if get_settings().app_debug else None),
         )

@@ -221,7 +221,9 @@ not pixel-diffing. Scientific adaptation (no sales/pricing/CRM). See `docs/DIREC
 
 ```bash
 git clone <repo> GraphRAG && cd GraphRAG
-cp .env.example .env                       # edit; NEVER commit .env
+cp .env.example .env                       # Docker + shared vars; NEVER commit .env
+cp backend/.env.example backend/.env       # backend vars; match NEO4J_PASSWORD
+# Set a local NEO4J_PASSWORD in both files. Set LLM_PROVIDER=local in backend/.env.
 # infra
 docker compose up -d neo4j                 # +APOC +GDS; persistent volume
 docker compose --profile llm up -d          # optional Ollama
@@ -243,6 +245,31 @@ API `http://localhost:8000`, docs `/docs`.
 ```bash
 cd frontend && npm install && npm run dev   # http://localhost:5173 (proxies /api → :8000)
 ```
+`VITE_API_TARGET` can override the Vite proxy target; `frontend/.env.example` shows it.
+Vite reads `frontend/.env`, not `backend/.env`. No API key belongs in frontend.
+
+### If port 8000 / 5173 is already used (HTTP 401 or wrong app)
+
+GraphRAG has **no authentication token**. A 401 `Authentication required` usually means `/api`
+is reaching another service on port 8000, not GraphRAG. **Do not disable another application's
+security.** Identify it (`ss -ltnp`, `curl -i http://localhost:8000/api/v1/health`), then either
+stop it yourself or run GraphRAG on free ports. Nothing in this repo kills existing services.
+
+```bash
+# backend on free port 8010
+cd backend && source .venv/bin/activate
+uvicorn app.main:app --host 0.0.0.0 --port 8010
+
+# frontend on free port 5185, proxy to GraphRAG on 8010 (separate terminal)
+cd frontend
+VITE_API_TARGET=http://localhost:8010 npm run dev -- --host 0.0.0.0 --port 5185 --strictPort
+```
+On Windows use `set VITE_API_TARGET=http://localhost:8010` before `npm run dev`.
+Verify `GET /api/v1/health` returns `app: GraphRAG for Scientific Literature`, not another app.
+Likewise Vite `strictPort` prevents silently opening a port with an unintended proxy.
+
+**Ollama inside Docker.** A host-run backend uses `LOCAL_LLM_BASE_URL=http://localhost:11434/v1`.
+A backend container on the Compose `llm` profile uses `http://ollama:11434/v1`, not `localhost`.
 
 ## 23. Environment configuration
 
@@ -253,7 +280,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173 (proxies /ap
 `LOCAL_LLM_MODEL`, `FIXED_CHUNK_TOKENS=100`, `FIXED_CHUNK_OVERLAP=0`, `SENTENCE_CHUNK_TOKEN_LIMIT`,
 `SEMANTIC_*`, `RETRIEVAL_TOP_K=5`, `GRAPH_EXPANSION_DEPTH=2`, `FUSION_ALPHA=0.7`, `FUSION_BETA=0.3`,
 `CENTRALITY_LAMBDA=0.7`, `CENTRALITY_ALGORITHM`, `RANDOM_SEED=42`, `DATASET_SAMPLE_SIZE=5000`,
-`EVAL_SAMPLE_SIZE=200`, dataset names, `CHUNKING_STRATEGY`. `HF_TOKEN` optional.
+`EVAL_SAMPLE_SIZE=200`, dataset names, `CHUNKING_STRATEGY`. `HF_TOKEN` optional. Frontend `VITE_API_TARGET` controls the Vite `/api` proxy; no `VITE_*` secrets.
 
 ## 24. Data pipeline (exact commands)
 

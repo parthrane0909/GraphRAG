@@ -76,6 +76,7 @@ async def main(n: int = 10) -> int:
     out_json.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
     out_md.write_text(_markdown(rows), encoding="utf-8")
     print(f"Wrote {len(rows)}-question comparison -> {out_md}")
+    pipe.repo.close()
     return 0
 
 

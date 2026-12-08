@@ -10,8 +10,15 @@ export const apiClient = {
   health: async (): Promise<HealthResponse> => (await api.get('/health')).data,
   status: async (): Promise<StatusResponse> => (await api.get('/status')).data,
   graphStats: async (): Promise<GraphStats> => (await api.get('/graph/stats')).data,
-  graphSubgraph: async (chunkId: string, limit = 50) =>
-    (await api.get('/graph/subgraph', { params: { chunk_id: chunkId, limit } })).data,
+  graphSubgraph: async (chunkId: string, limit = 50): Promise<{
+    chunk_id: string | null
+    nodes: import('@/types').GraphNode[]
+    edges: import('@/types').GraphEdge[]
+    subgraph?: unknown[]
+    message?: string | null
+  }> => (await api.get('/graph/subgraph', { params: { chunk_id: chunkId, limit } })).data,
+  searchChunks: async (query: string, limit = 20): Promise<{ items: Array<{ chunk_id: string; article_id?: string; preview?: string; article_title?: string | null }> }> =>
+    (await api.get('/graph/chunks', { params: { query, limit } })).data,
   chunks: async (params: { strategy?: string; article_id?: string; limit?: number; offset?: number } = {}): Promise<ChunkListResponse> =>
     (await api.get('/chunks', { params })).data,
   retrievalQuery: async (body: { query: string; top_k?: number; expand_graph?: boolean; alpha?: number; beta?: number }): Promise<RetrievalResponse> =>

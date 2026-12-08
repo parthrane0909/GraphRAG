@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, shallowRef } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch, shallowRef } from 'vue'
 import type { Core, ElementDefinition, EventObject } from 'cytoscape'
 import type { GraphNode, GraphEdge } from '@/types'
 
@@ -9,20 +9,25 @@ const props = withDefaults(defineProps<{
   selectedId?: string | null; height?: string
 }>(), { highlightedChunks: () => [], highlightedEntities: () => [], expandedChunks: () => [], selectedId: null, height: '520px' })
 
-const emit = defineEmits<{ (e: 'select', id: string | null, data: Record<string, unknown> | null): void; (e: 'hover', id: string | null): void }>()
+const emit = defineEmits<{
+  (e: 'select', id: string | null, data: Record<string, unknown> | null): void
+  (e: 'select-edge', id: string | null, data: Record<string, unknown> | null): void
+  (e: 'hover', id: string | null): void
+}>()
 const container = ref<HTMLElement | null>(null)
 const cy = shallowRef<Core | null>(null)
 const hovered = ref<{ id: string; label: string; type: string } | null>(null)
+let resizeObserver: ResizeObserver | null = null
+let renderVersion = 0
 
 async function render() {
   if (!container.value) return
-  try {
-    await renderInner()
-  } catch (e) { /* render failure shouldn't crash app */ console.warn('graph render', e) }
+  try { await renderInner() } catch (e) { console.warn('graph render failed', e) }
 }
 
 async function renderInner() {
   if (!container.value) return
+  const version = ++renderVersion
   const cytoscape = (await import('cytoscape')).default
   const dagre = (await import('cytoscape-dagre')).default
   try { (cytoscape as unknown as { use?: (x: unknown) => void }).use?.(dagre) } catch { /* already registered */ }
@@ -30,6 +35,10 @@ async function renderInner() {
     ...props.nodes.map((n) => ({ data: { ...n } })),
     ...props.edges.map((e) => ({ data: { ...e } })),
   ]
+  await nextTick()
+  if (version !== renderVersion || !container.value) return
+  // Re-render safely without leaking an earlier canvas or event subscriptions.
+  cy.value?.destroy(); cy.value = null
   const instance = cytoscape({
     container: container.value,
     elements,
@@ -46,16 +55,26 @@ async function renderInner() {
       { selector: '.expanded', style: { 'border-width': 3, 'border-color': '#a8740a', 'z-index': 50 } },
       { selector: '.dim', style: { opacity: 0.2 } },
       { selector: '.selected', style: { 'border-width': 5, 'border-color': '#08080a' } },
+      { selector: 'edge.selected', style: { width: 3, opacity: 1, 'line-color': '#d5001c', 'target-arrow-color': '#d5001c' } },
     ],
     layout: { name: 'dagre', rankDir: 'LR', nodeSep: 28, rankSep: 70 } as unknown as import('cytoscape').LayoutOptions,
     minZoom: 0.1, maxZoom: 4, wheelSensitivity: 0.2,
   })
   instance.on('tap', 'node', (evt: EventObject) => { emit('select', evt.target.id(), evt.target.data()) })
-  instance.on('tap', (evt: EventObject) => { if (evt.target === instance) emit('select', null, null) })
+  instance.on('tap', 'edge', (evt: EventObject) => { instance.edges().removeClass('selected'); evt.target.addClass('selected'); emit('select-edge', evt.target.id(), evt.target.data()) })
+  instance.on('tap', (evt: EventObject) => { if (evt.target === instance) { instance.elements().removeClass('selected'); emit('select', null, null); emit('select-edge', null, null) } })
   instance.on('mouseover', 'node', (evt: EventObject) => { hovered.value = { id: evt.target.id(), label: String(evt.target.data('label')), type: String(evt.target.data('type')) }; emit('hover', evt.target.id()) })
   instance.on('mouseout', 'node', () => { hovered.value = null; emit('hover', null) })
   cy.value = instance
   applyHighlights()
+  // Cytoscape requires measured container dimensions; refit after Vue + browser layout.
+  requestAnimationFrame(() => {
+    try {
+      instance.resize?.()
+      instance.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 28, rankSep: 70 } as unknown as import('cytoscape').LayoutOptions).run()
+      instance.fit(undefined, 30)
+    } catch (e) { console.warn('graph layout failed', e) }
+  })
 }
 
 function applyHighlights() {
@@ -70,15 +89,21 @@ function applyHighlights() {
   if (props.selectedId) c.$id(props.selectedId).addClass('selected')
 }
 
-onMounted(render)
+onMounted(async () => {
+  await nextTick(); await render()
+  if (typeof ResizeObserver !== 'undefined' && container.value) {
+    resizeObserver = new ResizeObserver(() => { cy.value?.resize(); cy.value?.fit(undefined, 30) })
+    resizeObserver.observe(container.value)
+  }
+})
 watch(() => [props.nodes, props.edges], render, { deep: true })
 watch(() => [props.highlightedChunks, props.highlightedEntities, props.expandedChunks, props.selectedId], applyHighlights, { deep: true })
-onUnmounted(() => cy.value?.destroy())
+onUnmounted(() => { renderVersion++; resizeObserver?.disconnect(); cy.value?.destroy(); cy.value = null })
 
-function zoomIn() { cy.value?.zoom(cy.value.zoom() * 1.2); cy.value?.center() }
-function zoomOut() { cy.value?.zoom(cy.value.zoom() / 1.2); cy.value?.center() }
-function fit() { cy.value?.fit(undefined, 30) }
-function resetLayout() { cy.value?.layout({ name: 'dagre', rankDir: 'LR' } as unknown as import('cytoscape').LayoutOptions).run() }
+function zoomIn() { const c = cy.value; if (!c) return; c.zoom({ level: c.zoom() * 1.25, renderedPosition: { x: c.width() / 2, y: c.height() / 2 } }) }
+function zoomOut() { const c = cy.value; if (!c) return; c.zoom({ level: c.zoom() / 1.25, renderedPosition: { x: c.width() / 2, y: c.height() / 2 } }) }
+function fit() { cy.value?.resize(); cy.value?.fit(undefined, 30) }
+function resetLayout() { cy.value?.layout({ name: 'dagre', rankDir: 'LR' } as unknown as import('cytoscape').LayoutOptions).run(); fit() }
 </script>
 
 <template>
@@ -89,7 +114,7 @@ function resetLayout() { cy.value?.layout({ name: 'dagre', rankDir: 'LR' } as un
       <button class="btn btn-ghost" style="padding:0.35rem 0.55rem" aria-label="Zoom in" @click="zoomIn">+</button>
       <button class="btn btn-ghost" style="padding:0.35rem 0.55rem" aria-label="Zoom out" @click="zoomOut">−</button>
       <button class="btn btn-ghost" style="padding:0.35rem 0.55rem;font-size:0.7rem" aria-label="Fit graph" @click="fit">fit</button>
-      <button class="btn btn-ghost" style="padding:0.35rem 0.55rem;font-size:0.65rem" aria-label="Reset layout" @click="resetLayout">↺</button>
+      <button class="btn btn-ghost" style="padding:0.35rem 0.55rem;font-size:0.65rem" aria-label="Reset graph" @click="resetLayout">↺</button>
     </div>
     <!-- legend -->
     <div class="absolute bottom-2 left-2 z-10 card px-2 py-1.5 flex gap-3 text-[11px] mono" style="background:var(--card)">

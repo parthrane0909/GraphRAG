@@ -31,8 +31,8 @@ MERGE (a:Article {article_id: row.article_id})
 MERGE_CHUNK = """
 UNWIND $rows AS row
 MERGE (c:Chunk {chunk_id: row.chunk_id})
-  ON CREATE SET c.text = row.text, c.embedding = row.embedding
-  ON MATCH  SET c.text = row.text, c.embedding = row.embedding
+  ON CREATE SET c.text = row.text, c.embedding = row.embedding, c.article_id = row.article_id
+  ON MATCH  SET c.text = row.text, c.embedding = row.embedding, c.article_id = row.article_id
 WITH c, row
 MATCH (a:Article {article_id: row.article_id})
 MERGE (a)-[:HAS_CHUNK]->(c)

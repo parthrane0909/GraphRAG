@@ -4,6 +4,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 // Self-contained animated scientific knowledge graph (illustrative, NOT production data).
 const canvas = ref<HTMLCanvasElement | null>(null)
 let raf = 0
+let cleanupResize: (() => void) | null = null
 const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 interface Node { x: number; y: number; vx: number; vy: number; label: string; kind: string; phase: number }
@@ -17,6 +18,7 @@ function init() {
   const dpr = Math.min(2, window.devicePixelRatio || 1)
   const resize = () => { const r = c.getBoundingClientRect(); c.width = r.width * dpr; c.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0) }
   resize(); window.addEventListener('resize', resize)
+  cleanupResize = resize
 
   const W = () => c.getBoundingClientRect().width, H = () => c.getBoundingClientRect().height
   const nodes: Node[] = []
@@ -61,7 +63,7 @@ function init() {
   draw()
 }
 onMounted(init)
-onUnmounted(() => { cancelAnimationFrame(raf); window.removeEventListener('resize', () => {}) })
+onUnmounted(() => { cancelAnimationFrame(raf); if (cleanupResize) window.removeEventListener('resize', cleanupResize); cleanupResize = null })
 </script>
 
 <template>
