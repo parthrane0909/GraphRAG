@@ -1,0 +1,9 @@
+# Additive Streamlit interface for GraphRAG Science.
+# Install from repository root: pip install -r backend/requirements-streamlit.txt
+-r requirements.txt
+
+streamlit==1.52.2
+streamlit-agraph==0.0.45
+
+# Keep contourpy compatible with pinned NumPy 1.26.4.
+contourpy==1.3.3

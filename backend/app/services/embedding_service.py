@@ -9,6 +9,7 @@ import numpy as np
 from app.core.config import get_settings
 from app.core.exceptions import EmbeddingError
 from app.core.logging import get_logger
+from app.services.latency import measure
 
 logger = get_logger(__name__)
 
@@ -34,26 +35,31 @@ class EmbeddingService:
         return self._model is not None
 
     def _ensure_model(self):
-        if self._model is None:
-            with self._lock:
-                if self._model is None:
-                    from sentence_transformers import SentenceTransformer
+        if self._model is not None:
+            return self._model
+        with self._lock:
+            if self._model is not None:
+                return self._model
+            from sentence_transformers import SentenceTransformer
 
-                    name = get_settings().embedding_model
-                    logger.info("Loading embedding model %s", name)
-                    preferred_device = _preferred_device()
-                    try:
-                        self._model = SentenceTransformer(name, device=preferred_device)  # type: ignore[assignment]
-                    except Exception as exc:
-                        if preferred_device != "cpu":
-                            logger.warning("Accelerated embedding init failed (%s); retrying on CPU", exc)
-                            try:
-                                self._model = SentenceTransformer(name, device="cpu")  # type: ignore[assignment]
-                            except Exception as cpu_exc:
-                                raise EmbeddingError(f"Failed to load embedding model '{name}' on CPU", detail=str(cpu_exc)) from cpu_exc
-                        else:
-                            raise EmbeddingError(f"Failed to load embedding model '{name}'", detail=str(exc)) from exc
-                    self._model_name = name
+            name = get_settings().embedding_model
+            logger.info("Loading embedding model %s", name)
+            preferred_device = _preferred_device()
+            with measure("embedding_init"):
+                try:
+                    self._model = SentenceTransformer(name, device=preferred_device)  # type: ignore[assignment]
+                except Exception as exc:
+                    if preferred_device != "cpu":
+                        logger.warning("Accelerated embedding init failed (%s); retrying on CPU", exc)
+                        try:
+                            self._model = SentenceTransformer(name, device="cpu")  # type: ignore[assignment]
+                        except Exception as cpu_exc:
+                            raise EmbeddingError(
+                                f"Failed to load embedding model '{name}' on CPU", detail=str(cpu_exc)
+                            ) from cpu_exc
+                    else:
+                        raise EmbeddingError(f"Failed to load embedding model '{name}'", detail=str(exc)) from exc
+            self._model_name = name
         return self._model
 
     def encode(self, texts: list[str], *, batch_size: int | None = None, normalize: bool = False) -> np.ndarray:

@@ -8,6 +8,7 @@ import re
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.providers.llm.base import LLMMessage
+from app.services.latency import measure
 from app.services.llm_service import get_llm_provider
 
 logger = get_logger(__name__)
@@ -54,11 +55,12 @@ class QueryDecompositionService:
 
         try:
             model = self._settings.effective_decomposition_model()
-            resp = await self.provider.generate(
-                [LLMMessage(role="system", content=DECOMPOSITION_SYSTEM),
-                 LLMMessage(role="user", content=question)],
-                model=model, temperature=0.0, max_tokens=512,
-            )
+            with measure("llm_generation_decomposition"):
+                resp = await self.provider.generate(
+                    [LLMMessage(role="system", content=DECOMPOSITION_SYSTEM),
+                     LLMMessage(role="user", content=question)],
+                    model=model, temperature=0.0, max_tokens=512,
+                )
             parsed = _parse_json(resp.text)
             subs = [str(s).strip() for s in parsed.get("subquestions", []) if str(s).strip()]
             subs = subs[:4]

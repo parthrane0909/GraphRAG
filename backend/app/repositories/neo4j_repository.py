@@ -45,6 +45,16 @@ class Neo4jRepository:
         except Exception:  # noqa: BLE001
             return False
 
+    def diagnose_connection(self) -> dict[str, object]:
+        """Safe diagnostic type only; never return raw driver output, URI credentials, or secrets."""
+        try:
+            driver = self._connect()
+            driver.verify_connectivity()
+            return {"reachable": True, "error_type": None, "message": "Neo4j connectivity verified"}
+        except Exception as exc:  # noqa: BLE001 - return classification, not raw connection output
+            root = exc.__cause__ or exc
+            return {"reachable": False, "error_type": root.__class__.__name__, "message": "Neo4j connectivity check failed"}
+
     def close(self) -> None:
         if self._driver is not None:
             self._driver.close()  # type: ignore[union-attr]

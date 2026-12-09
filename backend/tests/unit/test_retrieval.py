@@ -148,3 +148,27 @@ def test_centrality_fusion_lambda() -> None:
     b = next(c for c in out if c.chunk_id == "b")
     assert abs(b.centrality - 1.0) < 1e-9
     assert abs(b.final_score - (0.7 * 0.5 + 0.3 * 1.0)) < 1e-9
+
+
+def test_hop2_distincts_chunks_before_optional_article_expansion() -> None:
+    """Query-plan optimization preserves outputs; never truncates hop1/hop2 or changes scoring."""
+    from app.services.retrieval_service import HOP2_QUERY
+
+    query = HOP2_QUERY.strip()
+    distinct_pos = query.index("WITH DISTINCT other")
+    optional_pos = query.index("OPTIONAL MATCH (other_article:Article)-[:HAS_CHUNK]->(other)")
+    assert distinct_pos < optional_pos
+    assert query.index("RETURN other.chunk_id") > optional_pos
+    assert "RETURN DISTINCT" not in query
+    for preserved in (
+        "seed.chunk_id IN $seed_ids",
+        "NOT other.chunk_id IN $exclude",
+        "other.chunk_id <> seed.chunk_id",
+        "other.embedding",
+        "other_article.title",
+        "other_article.pub_date",
+        "HAS_CHUNK",
+        "MENTIONS",
+    ):
+        assert preserved in query
+    assert "LIMIT" not in query

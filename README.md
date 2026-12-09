@@ -4,7 +4,7 @@
 platform combining semantic chunking, 384-dim sentence embeddings, scientific entity extraction, a
 **Neo4j** knowledge graph, vector similarity search, depth-2 graph traversal + expansion, retrieval
 fusion + reranking, **GDS centrality reranking**, **query decomposition**, grounded **LLM** answer
-generation, quantitative evaluation, and an interactive **Vue 3** knowledge-graph demo.
+generation, quantitative evaluation, and an interactive **Streamlit** knowledge-graph demo.
 
 > Faithful to a five-phase spec. **No fabricated data, no fake metrics, no dead controls.** See
 > `REQUIREMENTS.md` (source of truth, stable IDs), `PLAN.md`, `docs/`, `backend/notebooks/evaluation_report.md`.
@@ -45,14 +45,13 @@ interactive visualization; professional, tested, reproducible repo.
   baseline**; **10-question manual comparison**; report.
 - **Phase 5** **Query decomposition** (lightweight LLM; original preserved; merge+dedup; basic path
   kept; not mandatory for simple); **Neo4j GDS** projection; **PageRank** (+**Betweenness**);
-  normalized centrality; **S_final = λS + (1−λ)C** (λ=0.7); **Vue 3** interactive app; **Cytoscape.js**
+  normalized centrality; **S_final = λS + (1−λ)C** (λ=0.7); **Streamlit** interactive app; **`streamlit-agraph`**
   graph (pan/zoom/select/hover/highlight/expand/centrality); loading/error/empty; responsive;
   accessible; premium motion.
 
 ## 4. Architecture diagram
 
-See `docs/ARCHITECTURE.md`. Layered: **frontend → FastAPI routes → services → repositories /
-providers → Neo4j / LLM**. `backend/rag_pipeline.py` facade. No extra DBs/brokers/microservices.
+**Primary Streamlit** calls existing Python services directly; **retained FastAPI** exposes unchanged APIs. Both use services → repositories/providers → Neo4j/LLM. `backend/rag_pipeline.py`. Full diagram `docs/STREAMLIT_MIGRATION_AUDIT.md`. No extra DBs/brokers/microservices.
 
 ## 5. Technology stack
 
@@ -61,10 +60,10 @@ providers → Neo4j / LLM**. `backend/rag_pipeline.py` facade. No extra DBs/brok
 Datasets · HDBSCAN · scikit-learn · NumPy · Pandas · rouge_score · bert_score · UMAP/t-SNE ·
 matplotlib · Plotly · networkx. **LLM:** OpenAI | Ollama/TGI (local). 
 **Graph DB:** **Neo4j 5.26 + APOC + GDS** + vector index. 
-**Frontend:** Vue 3 · TS · Vite · Tailwind · Pinia · Vue Router · Axios · **motion-v** · **Cytoscape.js**.
+**Frontend:** **Streamlit 1.52 + Python**; `streamlit-agraph`. **Retained Vue 3 reference:** Vue · TS · Vite · Tailwind · Pinia · Router · Axios · motion-v · Cytoscape.
 **Infra:** Docker Compose. **QA:** pytest · Vitest · Ruff · mypy · vue-tsc · eslint.
 
-Pinned versions: `backend/requirements.txt`, `frontend/package.json`. SciSpacy models via
+Pinned versions: `backend/requirements.txt`, `backend/requirements-streamlit.txt`, `frontend/package.json`. SciSpacy models via
 `backend/scripts/install_models.sh`. No GPU required (CPU torch).
 
 ## 6. Dataset details  `[DOC]`
@@ -215,118 +214,126 @@ scroll reveals; stagger; counters; animated diagrams; smooth transitions; `prefe
 reference; verified with **headless Chrome render + automated component tests + production build**,
 not pixel-diffing. Scientific adaptation (no sales/pricing/CRM). See `docs/DIRECTORY_INSPECTION.md`.
 
-## 22. Installation
+**Current Streamlit UI redesign reference:** [Dribbble shot 27542727 `strangespecimens` — Biotech & Life
+Sciences Illustration Landing](https://dribbble.com/shots/27542727-strangespecimens-Biotech-Life-Sciences-Illustration-Landing).
+Minimalist editorial biotech; white + light-grey + black; thin hairlines; restrained monochrome scientific
+SVG; clean top navigation; hero + connected-evidence sections; generous space; subtle hover/elevation;
+`prefers-reduced-motion`. All six Streamlit sections share `streamlit_app/styles/theme.css`. Licensed
+`strangespecimens` SVG + original app-owned SVG; no Dribbble artwork copied; no sales content. See
+`docs/NEW_UI_REDESIGN_AUDIT.md`, `docs/UI_DESIGN_SYSTEM.md`, `docs/UI_REDESIGN_IMPLEMENTATION_REPORT.md`.
+This reference applies to current **Streamlit**; retained Vue template + original Vue reference remain unchanged.
 
-**Prereqs:** Python **3.12**, Node **20**, Docker, (optional GPU not needed). 
+## 22. Installation + Streamlit startup
+
+**Prereqs:** Python **3.12**, Docker; Node **20** only if using retained Vue reference. Optional GPU not required. `qwen2.5:0.5b` local Ollama model or another explicitly configured provider.
 
 ```bash
 git clone <repo> GraphRAG && cd GraphRAG
 cp .env.example .env                       # Docker + shared vars; NEVER commit .env
 cp backend/.env.example backend/.env       # backend vars; match NEO4J_PASSWORD
-# Set a local NEO4J_PASSWORD in both files. Set LLM_PROVIDER=local in backend/.env.
-# infra
-docker compose up -d neo4j                 # +APOC +GDS; persistent volume
+# Set matching NEO4J_PASSWORD in both. Set LLM_PROVIDER=local in backend/.env.
+
+docker compose up -d neo4j                 # Neo4j 5.26 + APOC + GDS; persistent volume
 docker compose --profile llm up -d          # optional Ollama
-docker compose exec ollama ollama pull qwen2.5:0.5b   # if using profile
+docker compose exec ollama ollama pull qwen2.5:0.5b   # first time only; verify availability
 ```
 
-**Backend**
+**Python environment + Streamlit interface**
 ```bash
 python3.12 -m venv backend/.venv
 source backend/.venv/bin/activate
-pip install -r backend/requirements.txt
-bash backend/scripts/install_models.sh      # scispacy + spacy models
+pip install -r backend/requirements-streamlit.txt   # backend + additive Streamlit
+bash backend/scripts/install_models.sh              # SciSpacy + spaCy models
+# from repository root, not backend:
+streamlit run streamlit_app/app.py
+```
+Primary URL `http://localhost:8501`. Six sections: **Dashboard · Ask Science · Knowledge Graph · Pipeline · Evaluation · Dataset Explorer**. No ingestion/evaluation/download starts at startup. `.streamlit/config.toml`; secrets, if ever added, belong in ignored `.streamlit/secrets.toml`, never committed. No secrets belong in Streamlit `VITE_*` or frontend.
+
+### Streamlit Community Cloud
+
+Deploy existing repo to official **https://share.streamlit.io/** (not AWS + not Cloudflare).
+**Main file:** `streamlit_app/app.py`; repo root `.`. Entry `streamlit run streamlit_app/app.py`.
+**Requirements:** `streamlit_app/requirements.txt`, tested pins incl. `streamlit==1.52.2`, `streamlit-agraph==0.0.45`;
+**Python 3.12** repo `.python-version`. CPU `torch==2.15.0+cpu` + `--extra-index-url https://download.pytorch.org/whl/cpu`
+recommended for limited cloud; no Vue + no SciSpacy + no ingestion packages required for current app; full local uses
+`backend/requirements-streamlit.txt`. No package upgrade + no commit/push.
+
+**Secrets** in Community Cloud app settings (safe template `.streamlit/secrets.toml.example`, never commit real
+`.streamlit/secrets.toml` / `.env`). Flat keys + `st.secrets` → existing backend `Settings`. Remote Neo4j:
+`NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`, `NEO4J_DATABASE`; remotely accessible **Neo4j 5.26 + APOC + GDS +
+existing 384-d `all-MiniLM-L6-v2` graph + `chunk_embedding_index`**; no localhost + no local Docker volume + no
+reset + no re-ingestion + no schema change. Choose `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+`OPENAI_MODEL`, or `LLM_PROVIDER=local`, `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, optional `LOCAL_LLM_API_KEY`,
+with remotely reachable secured Ollama/TGI; **localhost Ollama cannot run inside Community Cloud**. No model/provider
+auto-switch + no auto model pull. `HF_TOKEN` optional. `EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2`,
+`EMBEDDING_DIMENSION=384`.
+
+Fixed embedding model downloads on first query, not startup; cloud needs internet/cache + RAM + time.
+No local generated datasets/chunks/evaluation assumed; actual app renders unavailable + `n=0`; package safe outputs
+or explicitly provide persistent readable `DATA_DIR`, `CHUNK_OUTPUT_DIR`, `EVAL_OUTPUT_DIR`.
+No startup ingestion/evaluation/downloads. Retrieval + query decomposition + centrality + verified evidence +
+citations + scoring + `top_k=5`, depth 2 + scientific functionality unchanged. No app auth added; private data needs
+restricted cloud visibility + provider/Neo4j access. No real cloud deployment tested.
+**Full guide:** `docs/STREAMLIT_COMMUNITY_CLOUD_DEPLOYMENT.md`. **Readiness audit:**
+`docs/STREAMLIT_COMMUNITY_CLOUD_AUDIT.md`.
+**App checks:** Overview → Deployment readiness → Neo4j + LLM + embedding + artifacts; `check_neo4j_connection`,
+`check_llm_configuration`, `check_embedding_configuration(initialize=True)`.
+
+**Retained FastAPI** (optional for Streamlit; independently runnable + API clients)
+```bash
 cd backend
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8010
 ```
-API `http://localhost:8000`, docs `/docs`.
+API `http://localhost:8010`; docs `/docs`. Requirements installed by `requirements-streamlit.txt`. FastAPI uses same backend `.env`, Neo4j, embeddings, Ollama + services. **Do not** start it on occupied `8000`; choose a free explicit port + don't send GraphRAG requests to another service.
 
-**Frontend**
+**Retained original Vue frontend** (temporary reference; not removed)
 ```bash
-cd frontend && npm install && npm run dev   # http://localhost:5185 (proxies /api → :8010)
+cd frontend && npm install && npm run dev   # localhost:5185; /api proxy to localhost:8010
 ```
-`VITE_API_TARGET` defaults to `http://localhost:8010` and overrides the Vite proxy target; `frontend/.env.example` shows it. Restart Vite after changing it.
-Vite reads `frontend/.env`, not `backend/.env`. No API key belongs in frontend.
+Set `VITE_API_TARGET=http://localhost:8010` only for another FastAPI target; no API key belongs in Vue. Stop only services you started if ports conflict; no other app's authentication is disabled. `streamlit run streamlit_app/app.py` is the primary user-facing command.
 
-### If another application uses the ports (HTTP 401 or wrong app)
-
-GraphRAG has **no authentication token**. A 401 `Authentication required` usually means `/api`
-is reaching another service, not GraphRAG. Port `8000`, in particular, is not assumed to belong
-to GraphRAG; the checked-in target is **8010**. **Do not disable another application's security.**
-Identify listeners (`ss -ltnp`, `curl -i http://localhost:8010/api/v1/health`), then either stop
-only services you started or choose free ports. Nothing in this repo kills existing services.
-
-```bash
-# backend
-cd backend && source .venv/bin/activate
-uvicorn app.main:app --host 127.0.0.1 --port 8010
-
-# frontend, proxy to GraphRAG on 8010 (separate terminal)
-cd frontend
-npm run dev -- --host 127.0.0.1 --port 5185 --strictPort
-```
-Set `VITE_API_TARGET=http://localhost:8010` only when FastAPI listens on another local target.
-On Windows use `set VITE_API_TARGET=http://localhost:8010` before `npm run dev`.
-Verify `GET /api/v1/health` returns `app: GraphRAG for Scientific Literature`, not another app.
-Likewise Vite `strictPort` prevents silently opening a port with an unintended proxy.
-
-**Ollama inside Docker.** A host-run backend uses `LOCAL_LLM_BASE_URL=http://localhost:11434/v1`.
-A backend container on the Compose `llm` profile uses `http://ollama:11434/v1`, not `localhost`.
+**Ollama inside Docker.** A host-run backend + Streamlit uses `LOCAL_LLM_BASE_URL=http://localhost:11434/v1`. A backend **container** on Compose `llm` would use `http://ollama:11434/v1`, not `localhost`. Streamlit itself need not run in Docker.
 
 ## 23. Cloudflare Tunnel + production serving
 
-**Complete guide:** `docs/DEPLOY_CLOUDFLARE.md`.
+**Complete Streamlit guide + retained Vue instructions:** `docs/DEPLOY_CLOUDFLARE.md`.
 
-Expose **only** the frontend on `localhost:5185`. Frontend `/api/*` is proxied to local FastAPI
-`localhost:8010`; FastAPI reaches local Neo4j `localhost:7687` and Ollama `localhost:11434`.
-**Do not** tunnel FastAPI, Ollama, Neo4j Browser, Neo4j Bolt, or port `8000`. No app login is
-added; use **Cloudflare Access** for private demonstrations.
+### Primary Streamlit topology
+```text
+Cloudflare Tunnel (public) → localhost:8501 only
+Streamlit localhost:8501
+Neo4j localhost:7474/7687 (private)
+Ollama localhost:11434 (private)
+FastAPI localhost:8010 (private; not needed for Streamlit direct mode)
+```
+**Do not** tunnel FastAPI, Ollama, Neo4j Browser, Neo4j Bolt, port `8000`, `8010`, `11434`, `7474`, or `7687`. No app login is added; **Cloudflare Access** for private demonstrations. No secrets/tokens/domains in repository.
 
 ### Temporary Quick Tunnel (development / demonstration)
-
 ```bash
-cloudflared tunnel --url http://localhost:5185
+cloudflared tunnel --url http://localhost:8501
 ```
+Open printed `https://<random>.trycloudflare.com`. **Stop Ctrl+C.** Ephemeral; no stable domain, uptime guarantee, or automatic Access. No framework config change for `.trycloudflare.com`; **do not disable Streamlit CORS/XSRF**. Keep `.streamlit` `enableCORS=true`, `enableXsrfProtection=true`. Ctrl+C shutdown; **not** `docker compose down -v`.
 
-Open the printed `https://<random>.trycloudflare.com`. It is ephemeral; no stable domain, uptime
-guarantee, or automatic Cloudflare Access. Stop with Ctrl+C. Vite narrowly allows
-`.trycloudflare.com`; host validation is not disabled. No `VITE_API_TARGET` change is needed for
-public `/api` because calls are same-origin. **Ctrl+C shutdown; do not run `docker compose down -v`.**
+**Verified in this repository (temporary Quick Tunnel, stopped):** actual public rendering + `_stcore/health`, Dashboard + Knowledge Graph, real counts, websocket-capable Streamlit; root `_stcore/health` returned `ok`. Local production `vite` verification applies retained Vue, **not** Streamlit production. Streamlit printed transient route-relative `_stcore` `404`s before successful root `_stcore` retries in direct-page testing; app rendered; no fatal page error. No Cloudflare Access tested. No real tunnel token/domain committed.
 
 ### Named Cloudflare Tunnel (stable domain + Access)
-
 ```bash
 cloudflared tunnel login
 cloudflared tunnel create graphrag
 cloudflared tunnel route dns graphrag graphrag.example.com   # replace with your domain
 cloudflared tunnel run graphrag
 ```
+Outside-repo `$HOME/.cloudflared/config.yml` ingress maps your hostname **only** to `http://localhost:8501`, plus `http_status:404`. Credentials + tunnel token remain in `$HOME/.cloudflared` or Cloudflare secret storage, never Git. Configure **Cloudflare Access**: deny by default + intended users + MFA + short session. No `*` CORS. No public backend. `docs/DEPLOY_CLOUDFLARE.md` has safe configuration shape.
 
-Outside-repo `$HOME/.cloudflared/config.yml` ingress maps your hostname to `http://localhost:5185`
-plus `http_status:404`. Credentials remain in `$HOME/.cloudflared`, not Git. No real token or
-private domain is supplied. Configure a Cloudflare Access application + deny-by-default policy
-(allow intended users + MFA; short session). Public same-origin `/api` needs no CORS `*`; don't
-add FastAPI to tunnel ingress. See guide for full configuration and secret-safe placeholders.
-
-### Production
-
+### Production serving
 ```bash
-cd frontend && npm run build
+streamlit run streamlit_app/app.py \
+  --server.address 127.0.0.1 --server.port 8501 --server.headless true
 ```
-
-Serve `frontend/dist` with Nginx/Caddy/another production static server on loopback `5185`.
-Proxy `/api/*` to `http://127.0.0.1:8010`, preserve `/api`, `Host`, `X-Forwarded-*`, and SPA
-`index.html` fallback. Point Cloudflare named tunnel only to this frontend. **Do not expose
-`npm run dev`.** `vite preview` + proxy exists only for staging; it is not recommended production.
+The `streamlit run` command launches Streamlit; production hardening means reverse proxy/TLS + Access + process manager + persistent infrastructure + honest auth + no public admin ports, not a claim this repo includes production systemd/supervision. Point Cloudflare named tunnel to local **frontend only** `localhost:8501`. Build verification for retained Vue uses `npm run build`; **Streamlit does not require `frontend/dist`.**
 
 ### Streaming + shutdown
-
-Current app uses JSON request/response only: **no SSE, WebSockets, or LLM streaming**. No special
-Cloudflare streaming configuration is needed. If added, test actual tunnel buffering, reconnects,
-timeouts, WebSockets and Access. Shutdown Ctrl+C cloudflared/frontend/FastAPI; `docker compose
-stop` or `docker compose down` **without `-v`** preserves infrastructure data; never delete Neo4j
-volumes.
-
+**Application:** no app-level SSE, LLM token streaming, or custom WebSockets; LLM calls are non-streaming JSON. **Framework:** Streamlit uses its own WebSocket (`_stcore/stream`) + `_stcore/health` + `_stcore/host-config`; Cloudflare Tunnel must permit WebSockets + normal HTTP. Preserve XSRF/CORS protection. Shutdown Ctrl+C cloudflared/app; `docker compose stop` or `docker compose down` **without `-v`** preserves data; **never** `down -v`, delete Neo4j volumes, or run reset.
 ## 24. Environment configuration
 
 `.env.example` → `.env`. **No secrets in code/frontend; `.env` git-ignored.** Key vars:

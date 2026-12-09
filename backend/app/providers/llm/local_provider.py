@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.core.config import get_settings
 from app.core.exceptions import LLMProviderError
 from app.providers.llm.base import LLMMessage, LLMProvider, LLMResponse
@@ -18,6 +20,7 @@ class LocalProvider(LLMProvider):
 
     def __init__(self) -> None:
         self._settings = get_settings()
+        self._async_client: Any = None  # reuse connection pool; constructed lazily
 
     @property
     def default_model(self) -> str:
@@ -29,11 +32,13 @@ class LocalProvider(LLMProvider):
         except ImportError as exc:  # pragma: no cover
             raise LLMProviderError("openai package not installed", detail=str(exc)) from exc
         s = self._settings
-        return AsyncOpenAI(
-            api_key=s.local_llm_api_key or "not-needed",   # local servers ignore it
-            base_url=s.local_llm_base_url,
-            timeout=s.llm_timeout_seconds,
-        )
+        if self._async_client is None:
+            self._async_client = AsyncOpenAI(
+                api_key=s.local_llm_api_key or "not-needed",   # local servers ignore it
+                base_url=s.local_llm_base_url,
+                timeout=s.llm_timeout_seconds,
+            )
+        return self._async_client
 
     async def generate(
         self,

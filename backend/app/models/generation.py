@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from app.models.retrieval import GraphExpansionStatus, RetrievalResponse
@@ -27,3 +29,4 @@ class GenerationResponse(BaseModel):
     graph_expansion_status: GraphExpansionStatus | None = None
     subqueries: list[str] | None = None
     retrieval: RetrievalResponse | None = None
+    timing: dict[str, Any] | None = None  # per-request monotonic phase timings (no content)

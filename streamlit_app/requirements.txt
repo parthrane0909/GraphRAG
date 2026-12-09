@@ -1,0 +1,36 @@
+# Streamlit Community Cloud — GraphRAG Science runtime requirements.
+# Entrypoint: streamlit run streamlit_app/app.py
+# Python 3.12 (repository .python-version; verify selected Community Cloud Python version).
+# Existing tested pins; no unnecessary Vue/Node + no SciSpacy/spaCy + no ingestion-only packages.
+# Full local repository incl. chunking + dataset preparation + generated visualization + tests can instead install
+# backend/requirements-streamlit.txt separately. This file covers existing app + explicit Evaluation + real retrieval.
+
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# --- Streamlit + rendering ---
+streamlit==1.52.2
+streamlit-agraph==0.0.45
+contourpy==1.3.3
+pandas==2.2.3
+
+# --- API schemas + FastAPI imports retained by shared backend exception module ---
+fastapi==0.165.2
+pydantic==2.14.4
+pydantic-core==2.50.5
+pydantic-settings==2.16.4
+httpx==0.29.0
+
+# --- Neo4j + LLM + real retrieval + evidence ---
+neo4j==6.4.1
+openai==3.65.0
+
+# --- Fixed embedding contract: all-MiniLM-L6-v2, 384 dimensions ---
+sentence-transformers==6.3.0
+torch==2.15.0+cpu
+transformers==5.26.0
+numpy==1.26.4
+huggingface-hub==2.6.0
+
+# --- Explicitly runnable existing Evaluation metrics; BERTScore may separately need its model ---
+rouge_score==0.1.2
+bert-score==0.3.13

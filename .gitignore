@@ -75,3 +75,9 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# --- Streamlit ---
+.streamlit/secrets.toml
+.streamlit/credentials.toml
+.streamlit/*.local.toml
+streamlit_app/**/__pycache__/

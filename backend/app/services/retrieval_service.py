@@ -9,6 +9,7 @@ from app.core.logging import get_logger
 from app.models.retrieval import GraphExpansionStatus, RetrievalResponse, RetrievedChunk
 from app.repositories.neo4j_repository import Neo4jRepository
 from app.services.embedding_service import embedding_service
+from app.services.latency import measure
 from app.services.reranking_service import (
     fuse_score,
     fusion_params,
@@ -35,8 +36,9 @@ RETURN DISTINCT other.chunk_id AS chunk_id,
 HOP2_QUERY = """
 MATCH (seed:Chunk)-[:MENTIONS]->(e:Entity)<-[:MENTIONS]-(other:Chunk)
 WHERE seed.chunk_id IN $seed_ids AND NOT other.chunk_id IN $exclude AND other.chunk_id <> seed.chunk_id
+WITH DISTINCT other
 OPTIONAL MATCH (other_article:Article)-[:HAS_CHUNK]->(other)
-RETURN DISTINCT other.chunk_id AS chunk_id,
+RETURN other.chunk_id AS chunk_id,
        coalesce(other.article_id, other_article.article_id, '') AS article_id,
        other.text AS text, other.embedding AS embedding,
        other_article.title AS article_title, other_article.pub_date AS article_pub_date
@@ -78,10 +80,12 @@ class RetrievalService:
             raise ValueError(f"alpha + beta must equal 1; got {alpha}+{beta}")
 
         # STEP 1+2: embed query (same model) + vector search top-k
-        q_emb = embedding_service.embed_one(query)
+        with measure("query_embedding"):
+            q_emb = embedding_service.embed_one(query)
         q_vec = np.asarray(q_emb, dtype=np.float32)
         index_name = get_settings().vector_index_name
-        rows = self.repo.run(VECTOR_SEARCH, {"index_name": index_name, "k": top_k, "embedding": q_emb})
+        with measure("vector_search"):
+            rows = self.repo.run(VECTOR_SEARCH, {"index_name": index_name, "k": top_k, "embedding": q_emb})
 
         seeds: list[RetrievedChunk] = []
         seed_vecs: dict[str, np.ndarray] = {}
@@ -108,7 +112,8 @@ class RetrievalService:
         if expand_graph and seeds:
             # STEP 3: depth-2 graph expansion with cycle + duplicate handling; FAILURE-TOLERANT
             try:
-                expanded = self._expand_graph(seeds, q_vec, seed_vecs)
+                with measure("graph_expansion"):
+                    expanded = self._expand_graph(seeds, q_vec, seed_vecs)
                 status = GraphExpansionStatus.SUCCESS if expanded else GraphExpansionStatus.EMPTY
             except Exception as exc:  # noqa: BLE001 - preserve vector results, report failure
                 logger.error("Graph expansion failed; preserving vector results: %s", exc)

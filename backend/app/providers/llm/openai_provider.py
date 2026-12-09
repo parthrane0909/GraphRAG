@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.core.config import get_settings
 from app.core.exceptions import LLMProviderError
 from app.providers.llm.base import LLMMessage, LLMProvider, LLMResponse
@@ -12,6 +14,7 @@ class OpenAIProvider(LLMProvider):
 
     def __init__(self) -> None:
         self._settings = get_settings()
+        self._async_client: Any = None  # reuse connection pool; constructed lazily
 
     @property
     def default_model(self) -> str:
@@ -25,11 +28,13 @@ class OpenAIProvider(LLMProvider):
         api_key = self._settings.openai_api_key
         if not api_key:
             raise LLMProviderError("OPENAI_API_KEY is not set (required for LLM_PROVIDER=openai)")
-        return AsyncOpenAI(
-            api_key=api_key,
-            base_url=self._settings.openai_base_url,
-            timeout=self._settings.llm_timeout_seconds,
-        )
+        if self._async_client is None:
+            self._async_client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=self._settings.openai_base_url,
+                timeout=self._settings.llm_timeout_seconds,
+            )
+        return self._async_client
 
     async def generate(
         self,
