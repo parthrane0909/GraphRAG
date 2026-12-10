@@ -190,6 +190,22 @@ def _safe_error(exc: Exception) -> str:
     code = getattr(exc, "code", None)
     message = sanitize(str(exc).strip()) or name
     if code == "NEO4J_UNAVAILABLE" or name == "Neo4jUnavailableError":
+        category = str(getattr(exc, "error_category", "") or "unknown")
+        if category == "authentication":
+            return "Neo4j authentication failed. Check NEO4J_USER and NEO4J_PASSWORD secrets; no credentials were shown."
+        if category == "network":
+            return (
+                "Neo4j is unreachable. Check NEO4J_URI, TLS scheme, instance status, firewall/IP allowlist; "
+                "localhost cannot be used from Community Cloud."
+            )
+        if category == "configuration":
+            return "Neo4j configuration is invalid. Check the URI scheme/format and database name; no credentials were shown."
+        if category == "database":
+            return "Neo4j database selection failed. Check NEO4J_DATABASE and user permissions; no graph data was changed."
+        if category == "timeout":
+            return "Neo4j request timed out. Check Aura status, network, and instance resources; no synthetic evidence was returned."
+        if category == "transient":
+            return "Neo4j transient failure. Retry later; vector results are preserved when retrieval returns them."
         return "Neo4j retrieval failed. Check Neo4j connection + index; no synthetic evidence was returned."
     if code == "LLM_PROVIDER_ERROR" or name == "LLMProviderError":
         return "The configured LLM provider failed. Check Ollama/TGI/OpenAI + model availability; no fabricated answer was returned."

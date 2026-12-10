@@ -36,6 +36,12 @@ class Neo4jUnavailableError(GraphRAGError):
     http_status = status.HTTP_503_SERVICE_UNAVAILABLE
     code = "NEO4J_UNAVAILABLE"
 
+    def __init__(self, message: str, *, detail: object | None = None, error_category: str | None = None) -> None:
+        super().__init__(message, detail=detail)
+        # Safe classification only (authentication/network/configuration/database/timeout/...).
+        # Never the raw driver message or credentials.
+        self.error_category = error_category
+
 
 class LLMProviderError(GraphRAGError):
     http_status = status.HTTP_502_BAD_GATEWAY

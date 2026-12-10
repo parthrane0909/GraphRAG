@@ -70,7 +70,32 @@ def test_overview_required_hero_stats_features_and_status(monkeypatch) -> None:
     from streamlit_app.pages import dashboard
 
     stats = {key: 1 for key in ("articles", "chunks", "entities", "has_chunk", "mentions", "semantic_similar")}
-    monkeypatch.setattr(dashboard, "collect_health", lambda: {"overall_status": "connected", "neo4j": {"reachable": True, "status": "connected"}})
+    monkeypatch.setattr(
+        dashboard,
+        "collect_health",
+        lambda: {
+            "overall_status": "configured",
+            "neo4j": {
+                "reachable": True,
+                "status": "connected",
+                "database": {"reachable": True, "status": "connected", "database": "neo4j"},
+            },
+            "embedding": {
+                "status": "configured",
+                "state": "not_initialized",
+                "loaded": False,
+                "last_error_type": None,
+            },
+            "llm": {
+                "reachable": True,
+                "status": "configured",
+                "provider_label": "Groq",
+                "model": "verified-model",
+                "live_verified": False,
+                "detail": "credentials configured; no live completion checked",
+            },
+        },
+    )
     monkeypatch.setattr(
         dashboard,
         "graph_stats",
@@ -98,7 +123,7 @@ def test_overview_required_hero_stats_features_and_status(monkeypatch) -> None:
         "Scientific Evaluation.",
         "Service health",
         "Neo4j",
-        "Ollama / LLM",
+        "LLM · Groq",
         "Embedding model",
     ):
         assert phrase in rendered, phrase

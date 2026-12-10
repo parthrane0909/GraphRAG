@@ -54,25 +54,36 @@ def render() -> None:
     neo4j = health.get("neo4j", {})
     emb_health = health.get("embedding", {})
     llm = health.get("llm", {})
+    neo4j_database = neo4j.get("database", {}) if isinstance(neo4j.get("database"), dict) else {}
+    llm_label = f"LLM · {llm.get('provider_label', 'LLM')}"
     services = [
-        ("Backend / Streamlit", "Connected", "connected"),
-        ("FastAPI (optional)", api.get("status", "not_required"), api.get("status", "not_required")),
-        ("Neo4j", neo4j.get("status", "offline"), neo4j.get("status", "offline")),
-        ("Embedding model", emb_health.get("status", "degraded"), emb_health.get("status", "degraded")),
-        ("Ollama / LLM", llm.get("status", "offline"), llm.get("status", "offline")),
+        ("Backend / Streamlit", "Connected"),
+        ("FastAPI (optional)", api.get("status", "not_required")),
+        ("Neo4j connection", neo4j.get("status", "offline")),
+        ("Neo4j database", neo4j_database.get("status", "not_checked")),
+        ("Embedding model", emb_health.get("status", "configured")),
+        (llm_label, llm.get("status", "offline")),
     ]
-    cols = st.columns(5)
-    for col, (label, value, _status) in zip(cols, services):
+    cols = st.columns(len(services))
+    for col, (label, value) in zip(cols, services):
         with col:
             st.metric(label, str(value).replace("_", " ").title())
     st.caption(
-        f"Overall: **{health.get('overall_status', 'unavailable')}**. FastAPI is optional for Streamlit; Ollama provider status reflects server + model inventory, not a paid live completion."
+        f"Overall: **{health.get('overall_status', 'unavailable')}**. FastAPI is optional. "
+        "LLM status is configuration/inventory unless a live completion is explicitly run; embedding 'Configured' is lazy, not a failure."
     )
     if llm.get("detail"):
         st.caption(str(llm["detail"]))
+    if emb_health.get("state"):
+        st.caption(
+            f"Embedding state: **{emb_health.get('state')}** · loaded: {emb_health.get('loaded')} · "
+            f"last safe error type: {emb_health.get('last_error_type') or 'none'}"
+        )
     if not neo4j.get("reachable"):
+        category = neo4j.get("error_category") or "unknown"
+        error_type = neo4j.get("error_type") or "unknown"
         st.warning(
-            "Neo4j is unavailable. Graph counts cannot be loaded; no replacement data is shown. "
+            f"Neo4j is unavailable ({category}: {error_type}). Graph counts cannot be loaded; no replacement data is shown. "
             "Local Docker users can start an existing `graphrag-neo4j`; Community Cloud requires a remotely accessible Neo4j."
         )
         with st.expander("Neo4j local + Community Cloud connection checklist", expanded=False):
@@ -80,6 +91,12 @@ def render() -> None:
 
             for hint in neo4j_connection_guidance():
                 st.caption(hint)
+    elif neo4j_database.get("reachable") is False:
+        st.warning(
+            "Neo4j driver connectivity succeeded, but the configured database failed a read-only query "
+            f"({neo4j_database.get('error_category') or 'unknown'}: {neo4j_database.get('error_type') or 'unknown'}). "
+            "Check NEO4J_DATABASE and user access; no graph data was changed."
+        )
     if not llm.get("reachable"):
         st.warning(
             "Configured LLM is unavailable. Check provider + model + secrets; question answering cannot complete without it. "
@@ -258,32 +275,85 @@ def render() -> None:
 
     section_header(
         "Deployment readiness",
-        "Validate real Neo4j + provider + embedding configuration for local or Streamlit Community Cloud; no data changes.",
+        "Independent component checks for local or Streamlit Community Cloud. The UI loading is not treated as healthy.",
     )
     require_remote = st.checkbox(
         "Require remotely accessible services (Streamlit Community Cloud check)",
         value=False,
         key="deployment_require_remote",
-        help="Reject localhost/local-only URLs; verify remote Neo4j + hosted LLM separately. Does not test actual cloud deployment.",
+        help="Reject localhost/local-only URLs. It does not prove an actual cloud deployment.",
     )
-    check_cols = st.columns(3)
-    if check_cols[0].button("Validate Neo4j connection", key="cloud_check_neo4j", width="stretch"):
-        from streamlit_app.cloud_config import check_neo4j_connection
+    try:
+        from streamlit_app.secrets import secrets_diagnostic
 
-        _render_connection_check(check_neo4j_connection(require_remote=require_remote))
-    if check_cols[1].button("Validate LLM configuration", key="cloud_check_llm", width="stretch"):
-        from streamlit_app.cloud_config import check_llm_configuration
+        secrets_state = secrets_diagnostic()
+    except Exception:  # noqa: BLE001 - diagnostics must never break the page
+        secrets_state = {"state": "unavailable"}
+    st.caption(
+        "Secrets: "
+        f"**{secrets_state.get('state', 'unavailable')}** · parse error: {secrets_state.get('error_type') or 'none'} · "
+        f"loaded key names: {', '.join(secrets_state.get('loaded_keys') or []) or 'none'}"
+    )
+    if secrets_state.get("localhost_configuration"):
+        message = (
+            "Localhost/local-only configuration detected for: "
+            f"{', '.join(secrets_state.get('localhost_keys') or [])}. Streamlit Community Cloud cannot reach your local "
+            "machine; replace with remote service URLs. Values are not displayed."
+        )
+        if require_remote:
+            st.warning(message)
+        else:
+            st.caption("Local development detected. " + message)
+    readiness_cols = st.columns(3)
+    if readiness_cols[0].button("Run independent readiness checks", key="cloud_readiness_run", width="stretch"):
+        from streamlit_app.cloud_config import deployment_readiness
 
-        _render_connection_check(check_llm_configuration(require_remote=require_remote))
-    if check_cols[2].button("Initialize embedding + verify 384", key="cloud_check_embedding", width="stretch"):
+        st.session_state["deployment_checks"] = deployment_readiness(require_remote=require_remote)
+    if readiness_cols[1].button("Initialize embedding + verify 384", key="cloud_check_embedding", width="stretch"):
         from streamlit_app.cloud_config import check_embedding_configuration
 
-        _render_connection_check(check_embedding_configuration(initialize=True))
+        st.session_state["embedding_check"] = check_embedding_configuration(initialize=True)
+    if readiness_cols[2].button("Test LLM live (1 token)", key="cloud_check_llm_live", width="stretch"):
+        from streamlit_app.cloud_config import check_llm_live
 
-    st.markdown("#### Generated artifacts")
+        st.session_state["llm_live_check"] = check_llm_live()
+
+    checks = st.session_state.get("deployment_checks") or []
+    if checks:
+        st.dataframe(
+            [
+                {
+                    "Component": check.component,
+                    "Status": "Ready" if check.ok else "Unavailable",
+                    "Detail": check.message,
+                }
+                for check in checks
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+        for check in checks:
+            with st.expander(f"{check.component} · {'Ready' if check.ok else 'Unavailable'}", expanded=False):
+                st.write(check.message)
+                for error in check.errors:
+                    st.error(error)
+                for warning in check.warnings:
+                    st.warning(warning)
+                if check.details:
+                    st.json(check.details)
+    else:
+        st.caption("Run the checks to see independently reported connection, index, GDS, LLM, embedding and artifact status.")
+
+    if st.session_state.get("embedding_check") is not None:
+        _render_connection_check(st.session_state["embedding_check"])
+    if st.session_state.get("llm_live_check") is not None:
+        st.caption("The live check sends one minimal request and may incur a tiny provider charge; it never displays the key.")
+        _render_connection_check(st.session_state["llm_live_check"])
+
+    section_header("Generated artifacts", "Repository/persistent-storage presence only; nothing is fabricated or auto-created.")
     st.caption(
-        "Community Cloud receives tracked repository files only; local Docker volumes + generated artifacts are not automatically uploaded. "
-        "No startup re-ingestion. Artifact paths can point only to files packaged in the repo or persistent storage you explicitly provide."
+        "Community Cloud receives tracked repository files only; local Docker volumes and generated artifacts are not automatically uploaded. "
+        "No startup re-ingestion. Artifact paths can point only to files packaged in the repository or persistent storage you explicitly provide."
     )
     try:
         from streamlit_app.cloud_config import generated_artifacts_status

@@ -55,6 +55,8 @@ def embedding_status() -> dict[str, Any]:
     settings = get_settings()
     return {
         "loaded": embedding_service.is_loaded(),
+        "state": embedding_service.state(),
+        "last_error_type": embedding_service.last_error_type(),
         "model": embedding_service.model_name,
         "configured_model": settings.embedding_model,
         "dimension": embedding_service.dimension,

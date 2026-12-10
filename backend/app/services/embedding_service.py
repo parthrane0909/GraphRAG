@@ -22,6 +22,9 @@ class EmbeddingService:
         # lazy SentenceTransformer
         self._lock = threading.Lock()
         self._model_name: str | None = None
+        # Process-local lifecycle only; never persisted or shared across workers.
+        self._state = "not_initialized"  # not_initialized | initializing | connected | failed
+        self._last_error_type: str | None = None
 
     @property
     def model_name(self) -> str:
@@ -34,32 +37,50 @@ class EmbeddingService:
     def is_loaded(self) -> bool:
         return self._model is not None
 
+    def state(self) -> str:
+        """Lazy lifecycle state; `not_initialized` is not a failure."""
+        return self._state
+
+    def last_error_type(self) -> str | None:
+        """Safe exception class name only; never an exception message."""
+        return self._last_error_type
+
     def _ensure_model(self):
         if self._model is not None:
+            self._state = "connected"
             return self._model
         with self._lock:
             if self._model is not None:
+                self._state = "connected"
                 return self._model
             from sentence_transformers import SentenceTransformer
 
             name = get_settings().embedding_model
             logger.info("Loading embedding model %s", name)
             preferred_device = _preferred_device()
-            with measure("embedding_init"):
-                try:
-                    self._model = SentenceTransformer(name, device=preferred_device)  # type: ignore[assignment]
-                except Exception as exc:
-                    if preferred_device != "cpu":
-                        logger.warning("Accelerated embedding init failed (%s); retrying on CPU", exc)
-                        try:
-                            self._model = SentenceTransformer(name, device="cpu")  # type: ignore[assignment]
-                        except Exception as cpu_exc:
-                            raise EmbeddingError(
-                                f"Failed to load embedding model '{name}' on CPU", detail=str(cpu_exc)
-                            ) from cpu_exc
-                    else:
-                        raise EmbeddingError(f"Failed to load embedding model '{name}'", detail=str(exc)) from exc
+            self._state = "initializing"
+            self._last_error_type = None
+            try:
+                with measure("embedding_init"):
+                    try:
+                        self._model = SentenceTransformer(name, device=preferred_device)  # type: ignore[assignment]
+                    except Exception as exc:
+                        if preferred_device != "cpu":
+                            logger.warning("Accelerated embedding init failed (%s); retrying on CPU", exc)
+                            try:
+                                self._model = SentenceTransformer(name, device="cpu")  # type: ignore[assignment]
+                            except Exception as cpu_exc:
+                                raise EmbeddingError(
+                                    f"Failed to load embedding model '{name}' on CPU", detail=str(cpu_exc)
+                                ) from cpu_exc
+                        else:
+                            raise EmbeddingError(f"Failed to load embedding model '{name}'", detail=str(exc)) from exc
+            except Exception as exc:
+                self._state = "failed"
+                self._last_error_type = exc.__class__.__name__
+                raise
             self._model_name = name
+            self._state = "connected"
         return self._model
 
     def encode(self, texts: list[str], *, batch_size: int | None = None, normalize: bool = False) -> np.ndarray:
@@ -88,14 +109,20 @@ class EmbeddingService:
                 else:
                     raise
             except Exception as retry_exc:
+                self._state = "failed"
+                self._last_error_type = retry_exc.__class__.__name__
                 raise EmbeddingError("Embedding generation failed", detail=str(retry_exc)) from retry_exc
         arr = np.asarray(emb, dtype=np.float32)
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
         if arr.shape[1] != self.dimension:
+            self._state = "failed"
+            self._last_error_type = "DimensionMismatch"
             raise EmbeddingError(
                 f"Embedding dimension mismatch: got {arr.shape[1]}, expected {self.dimension}"
             )
+        self._state = "connected"
+        self._last_error_type = None
         return arr
 
     def embed_one(self, text: str, *, normalize: bool = False) -> list[float]:

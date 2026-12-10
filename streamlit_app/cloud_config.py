@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,9 +23,11 @@ class ConnectionCheck:
     warnings: list[str] = field(default_factory=list)
     error_type: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    component: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "component": self.component,
             "ok": self.ok,
             "reachable": self.ok,
             "status": "connected" if self.ok else "offline",
@@ -86,7 +89,7 @@ def validate_neo4j_configuration(settings=None, *, require_remote: bool = False)
     return errors
 
 
-def check_neo4j_connection(settings=None, *, require_remote: bool = False) -> ConnectionCheck:
+def check_neo4j_connection(settings=None, *, require_remote: bool = False, repo=None) -> ConnectionCheck:
     """Validate + `verify_connectivity` only; no schema creation, reads of secrets in output, or mutation."""
     s = settings_or_current(settings)
     errors = validate_neo4j_configuration(s, require_remote=require_remote)
@@ -98,15 +101,18 @@ def check_neo4j_connection(settings=None, *, require_remote: bool = False) -> Co
             errors=errors,
             warnings=warnings,
             error_type="CONFIGURATION",
+            component="Neo4j connectivity",
         )
 
     from app.repositories.neo4j_repository import Neo4jRepository
 
-    repo = Neo4jRepository()
+    created_repo = repo is None
+    active_repo = repo or Neo4jRepository()
     try:
-        diagnosis = repo.diagnose_connection()
+        diagnosis = active_repo.diagnose_connection()
     finally:
-        repo.close()
+        if created_repo:
+            active_repo.close()
 
     if diagnosis.get("reachable"):
         return ConnectionCheck(
@@ -114,15 +120,19 @@ def check_neo4j_connection(settings=None, *, require_remote: bool = False) -> Co
             message="Neo4j connection verified. Check vector retrieval separately; schema + graph are not changed.",
             warnings=warnings,
             details={"database": str(getattr(s, "neo4j_database", "") or "")},
+            component="Neo4j connectivity",
         )
 
     error_type = str(diagnosis.get("error_type") or "ConnectionError")
+    error_category = str(diagnosis.get("error_category") or "unknown")
     return ConnectionCheck(
         ok=False,
         message=_neo4j_failure_message(error_type),
         errors=[_neo4j_failure_message(error_type)],
         warnings=warnings,
         error_type=error_type,
+        details={"error_category": error_category},
+        component="Neo4j connectivity",
     )
 
 
@@ -267,17 +277,27 @@ def check_embedding_configuration(settings=None, *, initialize: bool = False) ->
 
         vector = embedding_service.embed_one("GraphRAG Science embedding readiness check")
         actual = len(vector)
+        finite = all(math.isfinite(float(value)) for value in vector)
+        norm = math.sqrt(sum(float(value) * float(value) for value in vector))
+        state = embedding_service.state()
         if actual != REQUIRED_EMBEDDING_DIMENSION:
             return ConnectionCheck(
                 ok=False,
                 message="Embedding initialization returned the wrong dimension; vector retrieval cannot run.",
                 errors=[f"Expected 384-dimensional output, received {actual}; no vector index was changed."],
-                details={"model": model, "dimension": actual},
+                details={"model": model, "dimension": actual, "finite": finite, "state": state},
+            )
+        if not finite:
+            return ConnectionCheck(
+                ok=False,
+                message="Embedding initialization returned non-finite values; vector retrieval cannot be trusted.",
+                errors=["Expected finite embedding values; no model or graph embeddings were changed."],
+                details={"model": model, "dimension": actual, "finite": finite, "state": state},
             )
         return ConnectionCheck(
             ok=True,
-            message="Real embedding initialization succeeded + output has 384 dimensions; no graph data changed.",
-            details={"model": model, "dimension": actual},
+            message="Real embedding initialization succeeded: 384 finite dimensions; no graph data changed.",
+            details={"model": model, "dimension": actual, "finite": finite, "l2_norm": round(norm, 6), "state": state},
         )
     except Exception as exc:  # noqa: BLE001 - no raw model output/secrets
         return ConnectionCheck(
@@ -355,6 +375,11 @@ def _valid_http_url(url: str) -> bool:
         return False
 
 
+def is_local_service_url(url: str) -> bool:
+    """True for localhost/local-only hosts; used by readiness and secrets diagnostics."""
+    return _is_local_url(url)
+
+
 def _is_local_url(url: str) -> bool:
     try:
         return _is_local_hostname(urlsplit(url).hostname)
@@ -367,3 +392,501 @@ def _is_local_hostname(hostname: str | None) -> bool:
         return False
     h = hostname.strip().lower().strip("[]")
     return h in LOCAL_HOSTNAMES or h.endswith((".local", ".internal"))
+
+
+def check_neo4j_database(settings=None, *, repo=None) -> ConnectionCheck:
+    """Separate read-only database-selection check (`RETURN 1`); no schema or data changes."""
+    from app.repositories.neo4j_repository import Neo4jRepository
+
+    created_repo = repo is None
+    active_repo = repo or Neo4jRepository()
+    try:
+        diagnosis = active_repo.diagnose_database()
+    finally:
+        if created_repo:
+            active_repo.close()
+
+    database = str(diagnosis.get("database") or "")
+    if diagnosis.get("reachable"):
+        return ConnectionCheck(
+            ok=True,
+            component="Neo4j database selection",
+            message=f"Configured database `{database}` accepted a read-only RETURN 1 query.",
+            details={"database": database},
+        )
+    category = str(diagnosis.get("error_category") or "unknown")
+    error_type = str(diagnosis.get("error_type") or "DatabaseError")
+    return ConnectionCheck(
+        ok=False,
+        component="Neo4j database selection",
+        message=(
+            "Neo4j database selection failed. Check NEO4J_DATABASE and the user's access; "
+            "connectivity alone does not prove the database exists."
+        ),
+        errors=[f"Safe classification: {category} ({error_type}). No graph data was changed."],
+        error_type=error_type,
+        details={"database": database or "unavailable", "error_category": category},
+    )
+
+
+def check_neo4j_vector_index(settings=None, *, repo=None) -> ConnectionCheck:
+    """Read-only validation of the existing 384-dimensional cosine vector index."""
+    s = settings_or_current(settings)
+    name = str(getattr(s, "vector_index_name", "") or "chunk_embedding_index")
+    dimension = int(getattr(s, "embedding_dimension", 384) or 384)
+
+    from app.repositories.neo4j_repository import Neo4jRepository
+
+    created_repo = repo is None
+    active_repo = repo or Neo4jRepository()
+    try:
+        rows = active_repo.run(
+            """
+            SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties, state, options
+            WHERE name = $name
+            RETURN name, type, entityType, labelsOrTypes, properties, state, options
+            """,
+            {"name": name},
+        )
+    except Exception as exc:  # noqa: BLE001 - classify safely, never surface raw driver details
+        return ConnectionCheck(
+            ok=False,
+            component="Neo4j vector index",
+            message="Vector index could not be inspected. Verify Neo4j connectivity first; no index was created or changed.",
+            errors=[f"Index inspection failed: {exc.__class__.__name__}"],
+            error_type=exc.__class__.__name__,
+        )
+    finally:
+        if created_repo:
+            active_repo.close()
+
+    if not rows:
+        return ConnectionCheck(
+            ok=False,
+            component="Neo4j vector index",
+            message=f"Vector index `{name}` is missing.",
+            errors=[
+                "Do not recreate the graph or re-ingest. Verify the migrated database contains the existing vector index; "
+                "only create it with explicit approval + a verified migration plan."
+            ],
+        )
+
+    row = rows[0]
+    options = row.get("options") or {}
+    if not isinstance(options, dict):
+        options = {}
+    index_config = options.get("indexConfig") or {}
+    if not isinstance(index_config, dict):
+        index_config = {}
+    actual_dimension = index_config.get("vector.dimensions")
+    similarity = str(index_config.get("vector.similarity_function") or "").lower()
+    labels = row.get("labelsOrTypes") or []
+    properties = row.get("properties") or []
+    errors: list[str] = []
+    if str(row.get("type")) != "VECTOR":
+        errors.append(f"Expected a VECTOR index, found `{row.get('type')}`.")
+    if str(row.get("state")) != "ONLINE":
+        errors.append(f"Index state is `{row.get('state')}`, expected ONLINE.")
+    if "Chunk" not in labels:
+        errors.append("Vector index must target the `Chunk` label.")
+    if "embedding" not in properties:
+        errors.append("Vector index must target `Chunk.embedding`.")
+    try:
+        actual_dimension_int = int(actual_dimension) if actual_dimension is not None else None
+    except (TypeError, ValueError):
+        actual_dimension_int = None
+    if actual_dimension_int != dimension:
+        errors.append(f"Expected {dimension} vector dimensions, found `{actual_dimension}`.")
+    if similarity != "cosine":
+        errors.append(f"Expected cosine similarity, found `{similarity or 'unavailable'}`.")
+
+    details = {
+        "index_name": name,
+        "index_type": row.get("type"),
+        "index_state": row.get("state"),
+        "labels": labels,
+        "properties": properties,
+        "dimension": actual_dimension_int,
+        "similarity_function": similarity or None,
+    }
+    if errors:
+        return ConnectionCheck(
+            ok=False,
+            component="Neo4j vector index",
+            message="Vector index exists but does not match the required GraphRAG contract.",
+            errors=errors,
+            details=details,
+        )
+    return ConnectionCheck(
+        ok=True,
+        component="Neo4j vector index",
+        message=f"Vector index `{name}` is ONLINE, {dimension}-dimensional, cosine, on Chunk.embedding.",
+        details=details,
+    )
+
+
+def check_gds_availability(settings=None, *, repo=None) -> ConnectionCheck:
+    """Read-only check for GDS procedures used by optional PageRank/Betweenness reranking."""
+    from app.repositories.neo4j_repository import Neo4jRepository
+
+    required = ["gds.betweenness.stream", "gds.graph.drop", "gds.graph.project.cypher", "gds.pageRank.stream", "gds.util.asNode"]
+    created_repo = repo is None
+    active_repo = repo or Neo4jRepository()
+    try:
+        rows = active_repo.run(
+            "CALL gds.list() YIELD name WHERE name IN $required RETURN collect(name) AS available",
+            {"required": required},
+        )
+        version_rows = active_repo.run("RETURN gds.version() AS version")
+    except Exception as exc:  # noqa: BLE001 - procedure absence is an expected cloud condition
+        return ConnectionCheck(
+            ok=False,
+            component="GDS availability",
+            message="Neo4j Graph Data Science is not available on this database connection.",
+            errors=[
+                "Centrality reranking (PageRank/Betweenness) cannot run unchanged. Retrieval, graph expansion, fusion, "
+                "query decomposition, evidence and citations remain available. Use Aura Graph Analytics / an AuraDB GDS "
+                "plugin-enabled tier, or a Neo4j deployment with GDS; do not silently remove centrality."
+            ],
+            error_type=exc.__class__.__name__,
+        )
+    finally:
+        if created_repo:
+            active_repo.close()
+
+    available = set((rows[0] if rows else {}).get("available") or [])
+    missing = [name for name in required if name not in available]
+    version = str((version_rows[0] if version_rows else {}).get("version") or "unavailable")
+    if missing:
+        return ConnectionCheck(
+            ok=False,
+            component="GDS availability",
+            message="GDS is present but required centrality procedures are missing.",
+            errors=[f"Missing: {', '.join(missing)}. Keep centrality optional + reported; do not fabricate centrality scores."],
+            details={"gds_version": version, "available": sorted(available), "missing": missing},
+        )
+    return ConnectionCheck(
+        ok=True,
+        component="GDS availability",
+        message=f"GDS {version} exposes the PageRank, Betweenness and projection procedures used by reranking.",
+        details={"gds_version": version, "available": sorted(available)},
+    )
+
+
+def check_llm_authentication(settings=None, *, require_remote: bool = False) -> ConnectionCheck:
+    """Configuration-level auth check only; no paid model call and no key output."""
+    s = settings_or_current(settings)
+    provider = str(getattr(s, "llm_provider", "") or "").strip().lower()
+    if provider not in VALID_LLM_PROVIDERS:
+        return ConnectionCheck(
+            ok=False,
+            component="LLM authentication",
+            message="Unsupported LLM provider.",
+            errors=["LLM_PROVIDER must be local, ollama, tgi or openai; no provider was switched."],
+        )
+    if provider == "openai":
+        key = str(getattr(s, "openai_api_key", "") or "").strip()
+        base = str(getattr(s, "openai_base_url", "") or "").strip()
+        if not key:
+            return ConnectionCheck(
+                ok=False,
+                component="LLM authentication",
+                message="Hosted LLM API key is missing.",
+                errors=["Set OPENAI_API_KEY in Streamlit secrets for LLM_PROVIDER=openai; keys are never displayed."],
+            )
+        if not _valid_http_url(base) or (require_remote and _is_local_url(base)):
+            return ConnectionCheck(
+                ok=False,
+                component="LLM authentication",
+                message="Hosted LLM endpoint is not a valid remote http(s) URL.",
+                errors=["Set OPENAI_BASE_URL to the provider API base, commonly ending in /v1; no key is shown."],
+            )
+        return ConnectionCheck(
+            ok=True,
+            component="LLM authentication",
+            message="API key is configured and hosted endpoint is valid. Authentication is not proven until a live request.",
+            warnings=["Use the live 1-token check to verify authentication, model availability and rate limits."],
+        )
+    base_url = str(getattr(s, "local_llm_base_url", "") or "").strip()
+    if not _valid_http_url(base_url) or (require_remote and _is_local_url(base_url)):
+        return ConnectionCheck(
+            ok=False,
+            component="LLM authentication",
+            message="Local-provider endpoint is not reachable remotely.",
+            errors=["Set LOCAL_LLM_BASE_URL to a remote secured Ollama/TGI /v1 endpoint, or use LLM_PROVIDER=openai."],
+        )
+    return ConnectionCheck(
+        ok=True,
+        component="LLM authentication",
+        message="Local-provider endpoint is configured. Any gateway key comes from LOCAL_LLM_API_KEY and is never shown.",
+        warnings=["Community Cloud cannot reach localhost Ollama; use a remote endpoint or hosted OpenAI-compatible provider."]
+        if require_remote
+        else [],
+    )
+
+
+def check_llm_model(settings=None) -> ConnectionCheck:
+    """Configured model identifier only; availability is verified only by an explicit live request."""
+    s = settings_or_current(settings)
+    provider = str(getattr(s, "llm_provider", "") or "").strip().lower()
+    if provider == "openai":
+        model = str(getattr(s, "openai_model", "") or getattr(s, "llm_model", "") or "").strip()
+        source = "OPENAI_MODEL (or LLM_MODEL)"
+    else:
+        model = str(getattr(s, "local_llm_model", "") or getattr(s, "llm_model", "") or "").strip()
+        source = "LOCAL_LLM_MODEL (or LLM_MODEL)"
+    if not model:
+        return ConnectionCheck(
+            ok=False,
+            component="LLM model availability",
+            message="No LLM model identifier is configured.",
+            errors=[f"Set {source}; no model is silently substituted."],
+        )
+    return ConnectionCheck(
+        ok=True,
+        component="LLM model availability",
+        message=f"Model `{model}` is configured for provider `{provider}`; availability is not yet verified.",
+        warnings=["Run the explicit live check; verify the model exists in your provider account + is enabled for your key."],
+        details={"model": model, "provider": provider},
+    )
+
+
+def check_llm_live(settings=None) -> ConnectionCheck:
+    """Explicit minimal real completion (max 1 token). May incur a tiny provider charge."""
+    import asyncio
+
+    from app.providers.llm.base import LLMMessage
+
+    s = settings_or_current(settings)
+    config_errors = validate_llm_configuration(s)
+    if config_errors:
+        return ConnectionCheck(
+            ok=False,
+            component="LLM live check",
+            message="LLM is not fully configured; no live request was sent.",
+            errors=config_errors,
+        )
+    timeout = float(getattr(s, "llm_timeout_seconds", 120.0) or 120.0)
+
+    async def _call():
+        from app.services.llm_service import get_llm_provider
+
+        provider = get_llm_provider()
+        return await asyncio.wait_for(
+            provider.generate(
+                [LLMMessage(role="user", content="Reply with the single word OK.")],
+                model=None,
+                temperature=0.0,
+                max_tokens=1,
+            ),
+            timeout=timeout,
+        )
+
+    try:
+        response = asyncio.run(_call())
+    except TimeoutError:
+        return ConnectionCheck(
+            ok=False,
+            component="LLM live check",
+            message=f"LLM request timed out after {timeout:g}s.",
+            errors=["Check provider availability, network, and model; no answer was fabricated."],
+            error_type="TimeoutError",
+        )
+    except Exception as exc:  # noqa: BLE001 - classify by exception chain, no raw details
+        root = exc
+        seen: set[int] = set()
+        while getattr(root, "__cause__", None) is not None and id(root) not in seen:
+            seen.add(id(root))
+            root = root.__cause__  # type: ignore[assignment]
+        name = root.__class__.__name__.lower()
+        if "ratelimit" in name or "429" in name:
+            message = "LLM provider rate limit reached; retry later or check provider limits."
+        elif "authentication" in name or "permission" in name or "unauthorized" in name:
+            message = "LLM authentication/authorization failed; verify the API key secret and provider access."
+        elif "notfound" in name or "badrequest" in name or "invalid" in name:
+            message = "LLM model or request was rejected; verify the model identifier exists and is enabled."
+        elif "timeout" in name:
+            message = "LLM request timed out; check provider latency and timeout configuration."
+        elif "connection" in name or "connect" in name:
+            message = "LLM provider is unreachable; check base URL, TLS, egress and service status."
+        else:
+            message = "LLM provider request failed; check provider logs, model, key and network. No key is shown."
+        return ConnectionCheck(
+            ok=False,
+            component="LLM live check",
+            message=message,
+            errors=[f"Provider error class: {root.__class__.__name__}"],
+            error_type=root.__class__.__name__,
+        )
+
+    text = str(getattr(response, "text", "") or "").strip()
+    if not text:
+        return ConnectionCheck(
+            ok=False,
+            component="LLM live check",
+            message="LLM returned an empty response.",
+            errors=["Provider responded without text; no answer was fabricated. Check model/provider logs."],
+            error_type="EmptyResponse",
+        )
+    return ConnectionCheck(
+        ok=True,
+        component="LLM live check",
+        message="LLM authentication, model availability and a minimal completion succeeded.",
+        details={
+            "provider": getattr(response, "provider", None),
+            "model": getattr(response, "model", None),
+            "completion_tokens": getattr(response, "completion_tokens", None),
+            "finish_reason": getattr(response, "finish_reason", None),
+        },
+    )
+
+
+def check_embedding_service(settings=None) -> ConnectionCheck:
+    """Independent embedding contract + initialization state; never initializes implicitly."""
+    contract = check_embedding_configuration(settings)
+    loaded = False
+    actual_dimension = None
+    model_name = None
+    try:
+        from app.services.embedding_service import embedding_service
+
+        loaded = embedding_service.is_loaded()
+        actual_dimension = embedding_service.dimension
+        model_name = embedding_service.model_name
+    except Exception as exc:  # noqa: BLE001 - report service state without model output
+        return ConnectionCheck(
+            ok=False,
+            component="Embedding service",
+            message="Embedding service could not be inspected.",
+            errors=[f"Embedding service unavailable: {exc.__class__.__name__}"],
+            error_type=exc.__class__.__name__,
+        )
+    details = {
+        "loaded": loaded,
+        "state": embedding_service.state(),
+        "last_error_type": embedding_service.last_error_type(),
+        "model": model_name,
+        "dimension": actual_dimension,
+    }
+    if not contract.ok:
+        return ConnectionCheck(
+            ok=False,
+            component="Embedding service",
+            message="Embedding contract is invalid.",
+            errors=contract.errors,
+            details=details,
+        )
+    if actual_dimension != REQUIRED_EMBEDDING_DIMENSION:
+        return ConnectionCheck(
+            ok=False,
+            component="Embedding service",
+            message="Embedding service dimension does not match the stored 384-dimensional vectors.",
+            errors=[f"Configured dimension: {actual_dimension}; expected 384. Do not change the model or graph embeddings silently."],
+            details=details,
+        )
+    state = embedding_service.state()
+    if state == "failed":
+        return ConnectionCheck(
+            ok=False,
+            component="Embedding service",
+            message="Embedding model failed to initialize or run; scientific retrieval cannot produce a query vector.",
+            errors=[f"Last safe error type: {embedding_service.last_error_type() or 'unknown'}. Check cache/writable path, memory, network and model logs."],
+            details=details,
+        )
+    if state == "initializing":
+        return ConnectionCheck(
+            ok=True,
+            component="Embedding service",
+            message=f"`{model_name}` is initializing in this process; wait for it to finish.",
+            details=details,
+        )
+    return ConnectionCheck(
+        ok=True,
+        component="Embedding service",
+        message=(
+            f"`{model_name}` is initialized ({actual_dimension}-d). No model was downloaded or changed."
+            if loaded
+            else f"`{model_name}` is configured ({actual_dimension}-d) but not initialized. First query may download/cache it."
+        ),
+        details=details,
+    )
+
+
+def check_generated_artifacts() -> ConnectionCheck:
+    rows = generated_artifacts_status()
+    present = [row["artifact"] for row in rows if row["exists"]]
+    missing = [row["artifact"] for row in rows if not row["exists"]]
+    if not missing:
+        return ConnectionCheck(
+            ok=True,
+            component="Generated artifacts",
+            message=f"All {len(rows)} checked generated artifacts are present.",
+            details={"present": present, "missing": []},
+        )
+    return ConnectionCheck(
+        ok=False,
+        component="Generated artifacts",
+        message=f"{len(present)}/{len(rows)} checked generated artifacts are present in this environment.",
+        warnings=[
+            "Missing artifacts render as unavailable; they are never fabricated. Package reviewed safe artifacts or set "
+            "DATA_DIR / CHUNK_OUTPUT_DIR / EVAL_OUTPUT_DIR to readable persistent storage. Core graph retrieval does not require them."
+        ],
+        details={"present": present, "missing": missing},
+    )
+
+
+def deployment_readiness(
+    settings=None,
+    *,
+    require_remote: bool = False,
+    repo=None,
+    include_live_llm: bool = False,
+) -> list[ConnectionCheck]:
+    """Return independent component statuses. UI loading alone is never treated as healthy."""
+    s = settings_or_current(settings)
+    from app.repositories.neo4j_repository import Neo4jRepository
+
+    created_repo = repo is None
+    active_repo = repo or Neo4jRepository()
+    try:
+        connectivity = check_neo4j_connection(s, require_remote=require_remote, repo=active_repo)
+        if connectivity.ok:
+            database = check_neo4j_database(s, repo=active_repo)
+            vector = check_neo4j_vector_index(s, repo=active_repo)
+            gds = check_gds_availability(s, repo=active_repo)
+        else:
+            database = ConnectionCheck(
+                ok=False,
+                component="Neo4j database selection",
+                message="Neo4j is unavailable; database selection was not checked.",
+                errors=["Fix Neo4j connectivity first. No query was sent to the graph."],
+            )
+            vector = ConnectionCheck(
+                ok=False,
+                component="Neo4j vector index",
+                message="Neo4j is unavailable; vector index was not checked.",
+                errors=["Fix Neo4j connectivity first. No index was created or changed."],
+            )
+            gds = ConnectionCheck(
+                ok=False,
+                component="GDS availability",
+                message="Neo4j is unavailable; GDS was not checked.",
+                errors=["Fix Neo4j connectivity first. No projection was created."],
+            )
+    finally:
+        if created_repo:
+            active_repo.close()
+
+    checks = [
+        connectivity,
+        database,
+        vector,
+        gds,
+        check_llm_authentication(s, require_remote=require_remote),
+        check_llm_model(s),
+        check_embedding_service(s),
+        check_generated_artifacts(),
+    ]
+    if include_live_llm:
+        checks.append(check_llm_live(s))
+    return checks

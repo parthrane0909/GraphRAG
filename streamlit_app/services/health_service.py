@@ -6,6 +6,7 @@ import asyncio
 import os
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,14 +33,81 @@ class HealthSnapshot:
         }
 
 
-def _neo4j_reachable() -> bool:
-    repo = Neo4jRepository()
+def _neo4j_status() -> dict[str, Any]:
+    """Separate connectivity + database-selection status, with safe error classification.
+
+    Reuses the app's cached read-only driver instead of creating one per health rerun.
+    Never returns raw driver messages, URIs, usernames or credentials.
+    """
+    created_repo = False
+    repo = None
     try:
-        return repo.verify_connectivity()
-    except Exception:  # noqa: BLE001 - health probe returns degraded/offline, never secrets
-        return False
+        from streamlit_app.services.graph_service import get_repo
+
+        repo = get_repo()
+    except Exception:  # noqa: BLE001 - bare/unit context or cache unavailable: safe isolated fallback
+        repo = Neo4jRepository()
+        created_repo = True
+    try:
+        connection = repo.diagnose_connection()
+        if connection.get("reachable"):
+            database = repo.diagnose_database()
+        else:
+            database = {
+                "reachable": None,
+                "error_type": None,
+                "error_category": None,
+                "database": None,
+                "message": "Database selection not checked because the Neo4j connection failed.",
+            }
+        return {
+            "reachable": bool(connection.get("reachable")),
+            "status": "connected" if connection.get("reachable") else "offline",
+            "error_type": connection.get("error_type"),
+            "error_category": connection.get("error_category"),
+            "message": connection.get("message"),
+            "database": {
+                "reachable": database.get("reachable"),
+                "status": (
+                    "connected"
+                    if database.get("reachable")
+                    else "offline"
+                    if database.get("reachable") is False
+                    else "not_checked"
+                ),
+                "error_type": database.get("error_type"),
+                "error_category": database.get("error_category"),
+                "database": database.get("database"),
+                "message": database.get("message"),
+            },
+        }
+    except Exception as exc:  # noqa: BLE001 - health probe returns safe offline state
+        from app.repositories.neo4j_repository import classify_neo4j_error
+
+        classification = classify_neo4j_error(exc)
+        return {
+            "reachable": False,
+            "status": "offline",
+            "error_type": classification["error_type"],
+            "error_category": classification["category"],
+            "message": classification["message"],
+            "database": {
+                "reachable": None,
+                "status": "not_checked",
+                "error_type": None,
+                "error_category": None,
+                "database": None,
+                "message": "Database selection not checked because the Neo4j connection failed.",
+            },
+        }
     finally:
-        repo.close()
+        if created_repo:
+            repo.close()
+
+
+def _neo4j_reachable() -> bool:
+    """Backward-compatible boolean; prefer `_neo4j_status` for diagnostics."""
+    return bool(_neo4j_status().get("reachable"))
 
 
 async def _local_llm_status(model: str) -> tuple[bool, bool | None, str]:
@@ -71,6 +139,22 @@ async def _local_llm_status(model: str) -> tuple[bool, bool | None, str]:
             return False, None, f"Local LLM unavailable: {exc.__class__.__name__}"
 
 
+def _provider_label(provider: str, base_url: str) -> str:
+    """Human label from actual endpoint; never call Groq Ollama."""
+    host = (urlsplit(base_url).hostname or "").lower()
+    if provider == "openai":
+        if host.endswith("groq.com"):
+            return "Groq"
+        if host.endswith("openai.com"):
+            return "OpenAI"
+        return "OpenAI-compatible"
+    if provider in {"local", "ollama", "tgi"}:
+        if "ollama" in host or host in {"localhost", "127.0.0.1"} and ":11434" in base_url:
+            return "Ollama"
+        return "Local OpenAI-compatible"
+    return provider or "LLM"
+
+
 async def _llm_status() -> dict[str, Any]:
     s = get_settings()
     provider = s.llm_provider.lower()
@@ -79,9 +163,12 @@ async def _llm_status() -> dict[str, Any]:
         credentials_present = bool(s.openai_api_key)
         return {
             "reachable": credentials_present,
-            "status": "connected" if credentials_present else "offline",
+            # A present key is configuration, not proof of authentication or model availability.
+            "status": "configured" if credentials_present else "offline",
             "provider": provider,
+            "provider_label": _provider_label(provider, s.openai_base_url),
             "model": model,
+            "live_verified": False,
             "detail": "credentials configured; no live completion checked"
             if credentials_present
             else "OPENAI_API_KEY not configured",
@@ -89,7 +176,15 @@ async def _llm_status() -> dict[str, Any]:
     model = s.local_llm_model or s.llm_model
     reachable, model_available, detail = await _local_llm_status(model)
     status = "offline" if not reachable else "degraded" if model_available is False else "connected"
-    return {"reachable": reachable, "status": status, "provider": provider, "model": model, "detail": detail}
+    return {
+        "reachable": reachable,
+        "status": status,
+        "provider": provider,
+        "provider_label": _provider_label(provider, s.local_llm_base_url),
+        "model": model,
+        "live_verified": False,
+        "detail": detail,
+    }
 
 
 async def _fastapi_status() -> dict[str, Any]:
@@ -110,26 +205,50 @@ async def _fastapi_status() -> dict[str, Any]:
         return {"reachable": False, "status": "offline", "detail": exc.__class__.__name__}
 
 
-async def collect_health_async() -> HealthSnapshot:
-    neo4j_ok = await asyncio.to_thread(_neo4j_reachable)
-    llm = await _llm_status()
-    backend_api = await _fastapi_status()
-    embedding_loaded = embedding_service.is_loaded()
+def _embedding_status() -> dict[str, Any]:
+    """Lazy `not_initialized` is configured, not degraded; only an actual failure is failed."""
+    loaded = embedding_service.is_loaded()
+    state = embedding_service.state()
+    failed = state == "failed"
     s = get_settings()
-    embedding = {
-        "reachable": True,
-        "status": "connected" if embedding_loaded else "degraded",
-        "loaded": embedding_loaded,
+    return {
+        # Lazy, not initialized is not a failure. Only a real load/inference failure is unreachable.
+        "reachable": not failed,
+        "status": (
+            "connected"
+            if loaded
+            else "initializing"
+            if state == "initializing"
+            else "failed"
+            if failed
+            else "configured"
+        ),
+        "state": state,
+        "loaded": loaded,
         "model": s.embedding_model,
         "dimension": s.embedding_dimension,
         "batch_size": s.embedding_batch_size,
+        "last_error_type": embedding_service.last_error_type(),
     }
-    services = [neo4j_ok, embedding_loaded, llm["reachable"], llm["status"] != "degraded"]
+
+
+async def collect_health_async() -> HealthSnapshot:
+    neo4j = await asyncio.to_thread(_neo4j_status)
+    llm = await _llm_status()
+    backend_api = await _fastapi_status()
+    embedding = _embedding_status()
+    embedding_loaded = bool(embedding["loaded"])
+    embedding_failed = embedding["state"] == "failed"
+    database_ok = neo4j["database"]["reachable"] is not False
+    services = [neo4j["reachable"], database_ok, not embedding_failed, llm["reachable"], llm["status"] != "degraded"]
     # Optional FastAPI None/not_required isn't a Streamlit requirement; false on it only degrades optional check.
-    overall = "connected" if all(services) else "degraded"
+    if all(services):
+        overall = "connected" if embedding_loaded and llm["status"] == "connected" else "configured"
+    else:
+        overall = "degraded"
     return HealthSnapshot(
         backend_api=backend_api,
-        neo4j={"reachable": neo4j_ok, "status": "connected" if neo4j_ok else "offline"},
+        neo4j=neo4j,
         embedding=embedding,
         llm=llm,
         overall_status=overall,

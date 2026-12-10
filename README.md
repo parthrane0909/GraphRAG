@@ -58,8 +58,8 @@ interactive visualization; professional, tested, reproducible repo.
 **Backend:** Python 3.12 · FastAPI · Pydantic v2 · Neo4j Python Driver · Sentence-Transformers
 **all-MiniLM-L6-v2** · SciSpacy (`en_core_sci_sm`, `en_ner_bionlp13cg_md`) · spaCy · Hugging Face
 Datasets · HDBSCAN · scikit-learn · NumPy · Pandas · rouge_score · bert_score · UMAP/t-SNE ·
-matplotlib · Plotly · networkx. **LLM:** OpenAI | Ollama/TGI (local). 
-**Graph DB:** **Neo4j 5.26 + APOC + GDS** + vector index. 
+matplotlib · Plotly · networkx. **LLM:** OpenAI | Ollama/TGI (local).
+**Graph DB:** **Neo4j 5.26 + APOC + GDS** + vector index.
 **Frontend:** **Streamlit 1.52 + Python**; `streamlit-agraph`. **Retained Vue 3 reference:** Vue · TS · Vite · Tailwind · Pinia · Router · Axios · motion-v · Cytoscape.
 **Infra:** Docker Compose. **QA:** pytest · Vitest · Ruff · mypy · vue-tsc · eslint.
 
@@ -105,7 +105,7 @@ Provenance + clustering params stored. **Validation plots** (`embedding_projecti
 (:Chunk)-[:MENTIONS]->(:Entity)
 (:Chunk)-[:SEMANTIC_SIMILAR]->(:Chunk)       // cosine STRICTLY > 0.85
 ```
-Constraints: `article_id`, `chunk_id`, `(name,type)` unique. 
+Constraints: `article_id`, `chunk_id`, `(name,type)` unique.
 
 ## 9. Neo4j configuration
 
@@ -154,7 +154,7 @@ failure → **`graph_expansion_status=FAILED`**, vector results preserved, error
 ## 15. LLM integration
 
 `providers.llm.base.LLMProvider`; `OpenAIProvider` (`OPENAI_API_KEY`, base_url, model); `LocalProvider`
-(**Ollama** `localhost:11434/v1` or **TGI** `/v1`; no key); `LLM_PROVIDER=openai|local`. 
+(**Ollama** `localhost:11434/v1` or **TGI** `/v1`; no key); `LLM_PROVIDER=openai|local`.
 **No hard-coded credentials.** Structured evidence prompt (question + chunks + article_id +
 chunk_id + grounding rules): use retrieved only; no fabrication; **evidence vs inference**;
 **insufficient evidence**; **traceable citations `[article_id::chunk_id]`**. LLM failure →
@@ -274,10 +274,36 @@ or explicitly provide persistent readable `DATA_DIR`, `CHUNK_OUTPUT_DIR`, `EVAL_
 No startup ingestion/evaluation/downloads. Retrieval + query decomposition + centrality + verified evidence +
 citations + scoring + `top_k=5`, depth 2 + scientific functionality unchanged. No app auth added; private data needs
 restricted cloud visibility + provider/Neo4j access. No real cloud deployment tested.
-**Full guide:** `docs/STREAMLIT_COMMUNITY_CLOUD_DEPLOYMENT.md`. **Readiness audit:**
-`docs/STREAMLIT_COMMUNITY_CLOUD_AUDIT.md`.
-**App checks:** Overview → Deployment readiness → Neo4j + LLM + embedding + artifacts; `check_neo4j_connection`,
-`check_llm_configuration`, `check_embedding_configuration(initialize=True)`.
+**Full guide:** `docs/CLOUD_MIGRATION_PLAN.md`. **Readiness audit:** `docs/CLOUD_MIGRATION_AUDIT.md`.
+**Failure diagnostics:** `docs/NEO4J_EMBEDDING_CLOUD_DIAGNOSTIC.md`.
+**App checks:** Overview → Deployment readiness → independent Neo4j connection, Neo4j database, vector index, GDS,
+LLM authentication/model, embedding state/dimension and generated-artifact rows. Use `check_neo4j_connection`,
+`check_neo4j_database`, `check_neo4j_vector_index`, `check_gds_availability`, `check_llm_configuration`,
+`check_llm_live`, `check_embedding_configuration(initialize=True)` and `secrets_diagnostic` as appropriate.
+`not_initialized` embedding is configured, not degraded; a hosted LLM key is configured, not live-verified.
+
+### Cloud migration: Aura + hosted LLM
+
+Target hosted architecture: **Streamlit Community Cloud + managed Neo4j (Aura or compatible) + hosted OpenAI-compatible LLM**
++ the fixed **all-MiniLM-L6-v2 / 384-d** embedding contract. Local Docker, local Neo4j and local Ollama remain supported
+for development and are not removed.
+
+- **Neo4j:** create/size a managed instance, then upload the verified local dump with the official `neo4j-admin database upload`
+  workflow. Do not re-ingest, reset or delete the local graph. AuraDB Free has documented capacity limits; GDS PageRank/Betweenness
+  may require Aura Graph Analytics/plugin or another GDS-enabled deployment. The app reports GDS unavailability instead of
+  silently dropping the centrality step.
+- **Hosted LLM (existing OpenAI-compatible provider):** set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`,
+  `OPENAI_BASE_URL` and `OPENAI_MODEL`. For Groq: `OPENAI_BASE_URL=https://api.groq.com/openai/v1` and a model ID verified
+  in your Groq account. Keys belong only in Streamlit secrets; no automatic provider/model switch.
+- **Embeddings:** preserve `sentence-transformers/all-MiniLM-L6-v2` (384). Local Streamlit inference is the verified path;
+  a hosted service serving the exact model was not configured. Do not re-embed the graph or substitute another model.
+- **Verification tooling:** `backend/scripts/backup_neo4j.sh` (verified offline backup) and
+  `backend/scripts/verify_graph_migration.py` (read-only count/index/constraint/GDS comparison against a recorded manifest).
+- **Deployment docs:** `docs/CLOUD_MIGRATION_AUDIT.md`, `docs/CLOUD_MIGRATION_PLAN.md`,
+  `docs/CLOUD_MIGRATION_REPORT.md`, `docs/LOCAL_RESOURCE_CLEANUP.md`.
+
+Actual cloud migration is **pending user-supplied Aura and hosted-LLM credentials**; no remote deployment is claimed as tested.
+Cleanup of local Docker/Ollama/Neo4j resources is **not executed** and requires verified migration + explicit approval.
 
 **Retained FastAPI** (optional for Streamlit; independently runnable + API clients)
 ```bash

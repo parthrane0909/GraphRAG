@@ -10,6 +10,15 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+_SECRETS_PARSE_ERROR: str | None = None
+_SECRETS_DIAGNOSTIC: dict[str, Any] = {
+    "state": "not_loaded",
+    "error_type": None,
+    "loaded_keys": [],
+    "localhost_configuration": False,
+    "localhost_keys": [],
+}
+
 # Flat Streamlit secrets supported by backend.app.core.config.Settings.
 FLAT_SECRET_KEYS = {
     # Application
@@ -146,6 +155,8 @@ def load_streamlit_secrets() -> list[str]:
     over `.env` only when no process environment value is set; explicit environment
     variables take precedence.
     """
+    global _SECRETS_PARSE_ERROR, _SECRETS_DIAGNOSTIC
+    _SECRETS_PARSE_ERROR = None
     secrets = _secrets_mapping()
     loaded_names: list[str] = []
 
@@ -170,10 +181,50 @@ def load_streamlit_secrets() -> list[str]:
         get_settings.cache_clear()
     except Exception:  # noqa: BLE001 - secrets loading must not expose diagnostics
         pass
-    return sorted(set(loaded_names))
+    loaded = sorted(set(loaded_names))
+    parse_error = _SECRETS_PARSE_ERROR
+    if parse_error and "secretnotfound" in parse_error.lower():
+        state = "missing"
+        parse_error = None
+    elif parse_error:
+        state = "malformed"
+    else:
+        state = "loaded" if secrets else "missing"
+    localhost_keys = _localhost_keys()
+    _SECRETS_DIAGNOSTIC = {
+        "state": state,
+        "error_type": parse_error,
+        "loaded_keys": loaded,
+        "localhost_configuration": bool(localhost_keys),
+        "localhost_keys": localhost_keys,
+    }
+    return loaded
+
+
+def secrets_diagnostic() -> dict[str, Any]:
+    """Safe status only: state, exception class name, loaded key names, localhost key names.
+
+    Never returns secret values. `not_loaded` before app startup; `missing` when no
+    secrets file/store exists; `malformed` when parsing failed; `loaded` otherwise.
+    """
+    return dict(_SECRETS_DIAGNOSTIC)
+
+
+def _localhost_keys() -> list[str]:
+    keys: list[str] = []
+    for name in ("NEO4J_URI", "LOCAL_LLM_BASE_URL", "OPENAI_BASE_URL"):
+        value = os.environ.get(name, "")
+        if not value.strip():
+            continue
+        from streamlit_app.cloud_config import is_local_service_url
+
+        if is_local_service_url(value):
+            keys.append(name)
+    return sorted(keys)
 
 
 def _secrets_mapping() -> dict[str, Any]:
+    global _SECRETS_PARSE_ERROR
     try:
         import streamlit as st
 
@@ -183,7 +234,9 @@ def _secrets_mapping() -> dict[str, Any]:
         else:
             value = dict(raw.items()) if hasattr(raw, "items") else dict(raw)
         return value if isinstance(value, dict) else {}
-    except Exception:  # noqa: BLE001 - no secrets file / unavailable runtime / malformed secrets
+    except Exception as exc:  # noqa: BLE001 - no secrets file / unavailable runtime / malformed secrets
+        # Record only the exception class name for a safe diagnostic; never the message/value.
+        _SECRETS_PARSE_ERROR = exc.__class__.__name__
         return {}
 
 

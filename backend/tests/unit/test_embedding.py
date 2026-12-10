@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from app.services.embedding_service import embedding_service
 
@@ -46,3 +47,67 @@ def test_cpu_fallback_when_accelerated_init_fails(monkeypatch) -> None:
     model = service._ensure_model()
     assert isinstance(model, FakeSentenceTransformer)
     assert calls == ["cuda", "cpu"]
+
+
+def test_lazy_state_is_not_a_failure_and_fake_model_reports_connected(monkeypatch) -> None:
+    import app.services.embedding_service as em
+
+    service = em.EmbeddingService()
+    assert service.state() == "not_initialized"
+    assert service.last_error_type() is None
+
+    class FakeModel:
+        device = "cpu"
+
+        def encode(self, texts, **kwargs):
+            return np.zeros((len(texts), 384), dtype=np.float32)
+
+    import sentence_transformers
+
+    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", lambda name, *, device: FakeModel())
+    result = service.encode(["scientific literature"])
+    assert result.shape == (1, 384)
+    assert service.state() == "connected"
+    assert service.last_error_type() is None
+
+
+def test_embedding_failure_state_is_recorded_without_raw_message(monkeypatch) -> None:
+    import app.services.embedding_service as em
+    from app.core.exceptions import EmbeddingError
+
+    service = em.EmbeddingService()
+
+    class FailingModel:
+        device = "cpu"
+
+        def encode(self, texts, **kwargs):
+            raise RuntimeError("provider detail must not become state")
+
+    import sentence_transformers
+
+    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", lambda name, *, device: FailingModel())
+    with pytest.raises(EmbeddingError):
+        service.encode(["x"])
+    assert service.state() == "failed"
+    assert service.last_error_type() == "RuntimeError"
+
+
+def test_dimension_mismatch_is_a_contract_failure(monkeypatch) -> None:
+    import app.services.embedding_service as em
+    from app.core.exceptions import EmbeddingError
+
+    service = em.EmbeddingService()
+
+    class WrongDimension:
+        device = "cpu"
+
+        def encode(self, texts, **kwargs):
+            return np.zeros((len(texts), 383), dtype=np.float32)
+
+    import sentence_transformers
+
+    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", lambda name, *, device: WrongDimension())
+    with pytest.raises(EmbeddingError):
+        service.encode(["x"])
+    assert service.state() == "failed"
+    assert service.last_error_type() == "DimensionMismatch"
